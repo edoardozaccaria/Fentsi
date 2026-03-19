@@ -1,0 +1,207 @@
+import Anthropic from '@anthropic-ai/sdk'
+import { OnboardingData, EventPlan, BudgetBreakdown, VendorSuggestion } from '@/types/event'
+
+function getAnthropic() {
+  return new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY })
+}
+
+const EVENT_TYPE_LABELS: Record<string, string> = {
+  wedding:     'Wedding',
+  birthday:    'Birthday Party',
+  anniversary: 'Anniversary',
+  corporate:   'Corporate Event',
+  christening: 'Christening',
+  graduation:  'Graduation Party',
+  other:       'Special Event',
+}
+
+// ── Build prompt with real Google Places vendor data injected ─────────────────
+function buildPrompt(data: OnboardingData, realVendors: Record<string, VendorSuggestion[]>): string {
+  const locationDesc =
+    data.locationType === 'chosen'
+      ? `Already chosen: ${data.locationDetails}`
+      : data.locationType === 'ideas'
+      ? `Has ideas: ${data.locationDetails}`
+      : 'Needs help finding a venue'
+
+  const hasRealVendors = Object.keys(realVendors).length > 0
+
+  const vendorContext = hasRealVendors
+    ? Object.entries(realVendors)
+        .map(([cat, vendors]) => {
+          const list = vendors
+            .slice(0, 3)
+            .map(
+              (v, i) =>
+                `  ${i + 1}. ${v.name} | ${v.address || 'local area'} | Rating: ${v.rating}${v.reviewCount ? ` (${v.reviewCount} reviews)` : ''} | ${v.priceRange} | Website: ${v.website || 'n/a'} | Maps: ${v.googleMapsUri || 'n/a'}`
+            )
+            .join('\n')
+          return `[${cat.toUpperCase()}]\n${list}`
+        })
+        .join('\n\n')
+    : 'No real vendor data available — suggest plausible, named vendors for the destination.'
+
+  return `You are Fentsi, a world-class AI event planner. Create a comprehensive, highly personalised event plan.
+
+═══ EVENT DETAILS ═══
+Type: ${EVENT_TYPE_LABELS[data.eventType || 'other']}
+Date: ${data.eventDate || 'TBD'}
+Guests: ${data.guestsCount}
+Budget: €${data.budget.toLocaleString('en-US')}
+Venue situation: ${locationDesc}
+Destination: ${data.region || 'Not specified'}${data.locationLat ? ` [${data.locationLat.toFixed(4)}, ${data.locationLng?.toFixed(4)}]` : ''}
+Style/Mood: ${data.styles.join(', ')}
+Priorities: ${data.priorities.join(', ')}
+Required services: ${data.services.join(', ')}
+
+═══ REAL LOCAL VENDORS (Google Places data for ${data.region || 'area'}) ═══
+${vendorContext}
+
+═══ INSTRUCTIONS ═══
+${hasRealVendors
+  ? `• Use the REAL vendors above as primary recommendations — their exact names, addresses, ratings
+• Write a personalised description and whyRecommended for each, tailored to THIS client's style/priorities
+• budgetAllocation = the euro amount allocated from the total budget for that vendor's category
+• Preserve website and googleMapsUri exactly as provided (do not modify URLs)
+• If a needed category has no real vendor, invent a plausible named local vendor`
+  : `• Suggest realistic, named vendors specific to ${data.region}
+• Make descriptions and recommendations specific to the client's style and priorities`}
+• budgetBreakdown must sum to EXACTLY €${data.budget}
+• Allocate budget based on stated priorities: ${data.priorities.slice(0, 3).join(', ')}
+• Budget per guest: ~€${Math.round(data.budget / data.guestsCount)}
+
+Respond ONLY with valid JSON (no markdown, no code fences, no extra text):
+
+{
+  "title": "personalised event title",
+  "summary": "engaging 2-3 sentence description specific to this client and destination",
+  "locationDisplay": "${data.region || 'your destination'}",
+  "budgetBreakdown": {
+    "catering": 0, "photography": 0, "video": 0, "venue": 0,
+    "flowers_decor": 0, "music": 0, "wedding_cake": 0,
+    "attire": 0, "transport": 0, "other": 0
+  },
+  "vendors": [
+    {
+      "name": "exact name",
+      "category": "Category Label",
+      "description": "personalised description for this event",
+      "priceRange": "€€",
+      "rating": 4.8,
+      "reviewCount": 120,
+      "tags": ["tag1", "tag2", "tag3"],
+      "address": "full address",
+      "website": "https://...",
+      "googleMapsUri": "https://maps.google.com/...",
+      "phone": "+39...",
+      "budgetAllocation": 0,
+      "whyRecommended": "One sentence tailored to this client"
+    }
+  ],
+  "timeline": [
+    { "date": "12 months before", "task": "specific action", "priority": "high" }
+  ],
+  "tips": ["tip1", "tip2", "tip3", "tip4", "tip5"],
+  "score": 92
+}
+
+Include: 5-8 vendors, 10-12 timeline entries (from 12 months before to day-of), 5 specific tips.`
+}
+
+// ── Main AI generation ────────────────────────────────────────────────────────
+export async function generateEventPlan(
+  data: OnboardingData,
+  realVendors: Record<string, VendorSuggestion[]> = {}
+): Promise<EventPlan> {
+  const prompt = buildPrompt(data, realVendors)
+
+  const response = await getAnthropic().messages.create({
+    model: 'claude-sonnet-4-6',
+    max_tokens: 6000,
+    system: 'You are Fentsi, the best AI event planner in the world. Always respond with valid JSON only — no markdown, no code blocks, no extra text.',
+    messages: [{ role: 'user', content: prompt }],
+  })
+
+  const raw = response.content[0].type === 'text' ? response.content[0].text : '{}'
+  const cleaned = raw.replace(/^```json\s*/i, '').replace(/\s*```$/i, '').trim()
+  const parsed = JSON.parse(cleaned)
+
+  // Merge real vendor photo/maps data into AI-generated vendor objects
+  const allReal = Object.values(realVendors).flat()
+  const enrichedVendors: VendorSuggestion[] = (parsed.vendors ?? []).map((v: VendorSuggestion) => {
+    const match = allReal.find(
+      (r) =>
+        r.name.toLowerCase().includes(v.name.toLowerCase().split(' ')[0]) ||
+        v.name.toLowerCase().includes(r.name.toLowerCase().split(' ')[0])
+    )
+    return match
+      ? { ...match, ...v, photoUrl: match.photoUrl ?? v.photoUrl }
+      : v
+  })
+
+  return {
+    id: crypto.randomUUID(),
+    ...parsed,
+    vendors: enrichedVendors,
+    vendorsFromGooglePlaces: Object.keys(realVendors).length > 0,
+    createdAt: new Date().toISOString(),
+  } as EventPlan
+}
+
+// ── Mock plan (when no Anthropic key set) ─────────────────────────────────────
+export function getMockPlan(data: OnboardingData): EventPlan {
+  const b = data.budget
+  const breakdown: BudgetBreakdown = {
+    catering:     Math.round(b * 0.32),
+    photography:  Math.round(b * 0.12),
+    video:        Math.round(b * 0.07),
+    venue:        Math.round(b * 0.22),
+    flowers_decor: Math.round(b * 0.08),
+    music:        Math.round(b * 0.07),
+    wedding_cake: Math.round(b * 0.03),
+    attire:       Math.round(b * 0.04),
+    transport:    Math.round(b * 0.02),
+    other:        Math.round(b * 0.03),
+  }
+  const location = data.region || 'your destination'
+  const style = data.styles[0] || 'elegant'
+
+  return {
+    id: crypto.randomUUID(),
+    title: `${EVENT_TYPE_LABELS[data.eventType || 'other']} — ${data.contactName || 'Your Event'} in ${location}`,
+    summary: `A ${style} event for ${data.guestsCount} guests in ${location}. €${b.toLocaleString('en-US')} budget optimised across every detail, with focus on ${data.priorities[0]?.replace('_', ' ') || 'quality'}.`,
+    locationDisplay: location,
+    budgetBreakdown: breakdown,
+    vendorsFromGooglePlaces: false,
+    vendors: [
+      { name: 'Villa Belvedere',        category: 'Venue',           description: `Historic estate with panoramic gardens, ideal for ${data.guestsCount} guests`,           priceRange: '€€€', rating: 4.9, reviewCount: 87,  tags: ['panoramic', 'historic', 'gardens'], budgetAllocation: breakdown.venue,        whyRecommended: 'Their space perfectly matches your style and guest count' },
+      { name: 'Chef Marco Catering',    category: 'Catering',        description: 'Contemporary cuisine with locally sourced seasonal ingredients',                          priceRange: '€€€', rating: 4.8, reviewCount: 142, tags: ['seasonal', 'customisable', 'fine dining'], budgetAllocation: breakdown.catering,     whyRecommended: 'Seasonal menus complement your regional destination perfectly' },
+      { name: 'Light & Life Photo',     category: 'Photography',     description: 'Natural reportage and editorial portraits, storytelling-focused',                          priceRange: '€€',  rating: 4.9, reviewCount: 203, tags: ['editorial', 'natural', 'storytelling'], budgetAllocation: breakdown.photography,  whyRecommended: 'Documentary style captures real emotions — matches your priorities' },
+      { name: 'Bloom & Petal Floristry',category: 'Flowers & Décor', description: `Seasonal ${style} floral arrangements with sustainable sourcing`,                        priceRange: '€€',  rating: 4.7, reviewCount: 98,  tags: ['botanical', 'seasonal', 'sustainable'], budgetAllocation: breakdown.flowers_decor,'whyRecommended': `Their ${style} aesthetic will transform every corner of your venue` },
+      { name: 'DJ Alex Events',         category: 'Music',           description: '15+ years experience, custom sets from ceremony to last dance',                           priceRange: '€€',  rating: 4.8, reviewCount: 176, tags: ['wedding specialist', 'live mixing'], budgetAllocation: breakdown.music,        whyRecommended: 'Reads the room perfectly — ceremony ambience to reception energy' },
+    ],
+    timeline: [
+      { date: '12 months before', task: 'Book venue and catering — peak dates fill fast',    priority: 'high'   },
+      { date: '10 months before', task: 'Book photographer and videographer',                 priority: 'high'   },
+      { date: '8 months before',  task: 'Send save-the-dates',                               priority: 'medium' },
+      { date: '6 months before',  task: 'Finalise catering menu and do tasting',             priority: 'medium' },
+      { date: '5 months before',  task: 'Confirm florist and décor concept',                 priority: 'medium' },
+      { date: '4 months before',  task: 'Book music and discuss playlists',                  priority: 'medium' },
+      { date: '3 months before',  task: 'Confirm all vendors and sign contracts',             priority: 'high'   },
+      { date: '2 months before',  task: 'Send formal invitations, collect dietary info',     priority: 'high'   },
+      { date: '1 month before',   task: 'Final venue walkthrough',                           priority: 'medium' },
+      { date: '2 weeks before',   task: 'Confirm final guest count with all vendors',        priority: 'high'   },
+      { date: '1 week before',    task: 'Final vendor briefing',                             priority: 'high'   },
+      { date: 'Day of event',     task: 'Enjoy every moment — everything is in place',      priority: 'low'    },
+    ],
+    tips: [
+      `With ${data.guestsCount} guests, ensure a wet-weather contingency for any outdoor elements`,
+      'Book key vendors 10–12 months ahead for peak-season dates',
+      `Your catering budget of ~€${Math.round(breakdown.catering / data.guestsCount)} per person allows for quality upgrades`,
+      'A local day-of coordinator lets you enjoy the event instead of managing logistics',
+      'One shared document for all vendor contacts, contracts and dates keeps everything organised',
+    ],
+    score: 91,
+    createdAt: new Date().toISOString(),
+  }
+}
