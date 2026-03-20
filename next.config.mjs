@@ -4,10 +4,15 @@ const nextConfig = {
     remotePatterns: [
       { protocol: 'https', hostname: 'images.unsplash.com' },
       { protocol: 'https', hostname: '*.supabase.co' },
+      { protocol: 'https', hostname: 'places.googleapis.com' },
+      { protocol: 'https', hostname: 'lh3.googleusercontent.com' },
+      { protocol: 'https', hostname: 'maps.googleapis.com' },
     ],
   },
-  // serverComponentsExternalPackages moved to top-level in Next.js 14.2+
-  serverExternalPackages: ['@anthropic-ai/sdk'],
+  experimental: {
+    // External packages that should not be bundled in the server bundle
+    serverComponentsExternalPackages: ['@anthropic-ai/sdk'],
+  },
   // Skip ESLint and TypeScript checks during build
   eslint: { ignoreDuringBuilds: true },
   typescript: { ignoreBuildErrors: true },
