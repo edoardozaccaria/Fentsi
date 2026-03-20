@@ -35,12 +35,17 @@ body {
   border-radius: 3px;
 }
 
-/* Gradient text utility */
+/* Gradient text utility — single rose accent, not rainbow */
 .gradient-text {
-  background: linear-gradient(135deg, #f43f5e 0%, #fb923c 50%, #fbbf24 100%);
+  background: linear-gradient(135deg, #f43f5e 0%, #fb7185 100%);
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
   background-clip: text;
+}
+
+/* Radial gradient utility for CTA sections */
+.bg-gradient-radial {
+  background: radial-gradient(ellipse 80% 60% at 50% 50%, var(--tw-gradient-from), var(--tw-gradient-via, transparent), var(--tw-gradient-to, transparent));
 }
 
 /* Glass effect */
