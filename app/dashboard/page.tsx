@@ -3,7 +3,7 @@
 import { motion, AnimatePresence } from 'framer-motion'
 import Link from 'next/link'
 import Image from 'next/image'
-import { useState, useCallback, useEffect } from 'react'
+import { useState, useCallback, useEffect, Suspense } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { useOnboardingStore } from '@/lib/store'
 import { formatCurrency } from '@/lib/utils'
@@ -450,8 +450,8 @@ function BookingModal({
   )
 }
 
-// ── Main dashboard ────────────────────────────────────────────────────────────
-export default function DashboardPage() {
+// ── Main dashboard (inner — uses useSearchParams, must be inside Suspense) ────
+function DashboardContent() {
   const { plan, data } = useOnboardingStore()
   const searchParams = useSearchParams()
   const [selectedNames, setSelectedNames]       = useState<Set<string>>(new Set())
@@ -804,5 +804,18 @@ export default function DashboardPage() {
         )}
       </AnimatePresence>
     </div>
+  )
+}
+
+// ── Page export — wraps DashboardContent in Suspense (required by useSearchParams) ──
+export default function DashboardPage() {
+  return (
+    <Suspense fallback={
+      <div className="min-h-screen bg-[#09090F] flex items-center justify-center">
+        <div className="w-8 h-8 rounded-full border-2 border-rose-500/30 border-t-rose-500 animate-spin" />
+      </div>
+    }>
+      <DashboardContent />
+    </Suspense>
   )
 }
