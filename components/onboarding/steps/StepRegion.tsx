@@ -1,47 +1,88 @@
 'use client'
 
-import { useState, useEffect, useRef, useCallback } from 'react'
+import { useState, useRef, useCallback } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useOnboardingStore } from '@/lib/store'
 import { MapPin, Globe, Loader2, CheckCircle2 } from 'lucide-react'
 import StepButton from '@/components/ui/StepButton'
 
-declare global {
-  interface Window { google: typeof google }
+// ── Nominatim (OpenStreetMap) types ───────────────────────────────────────────
+interface NominatimResult {
+  place_id: number
+  display_name: string
+  lat: string
+  lon: string
+  address: {
+    city?: string
+    town?: string
+    village?: string
+    municipality?: string
+    state?: string
+    region?: string
+    country?: string
+  }
 }
 
 interface Prediction {
-  place_id: string
-  description: string
-  structured_formatting: { main_text: string; secondary_text: string }
+  place_id: number
+  mainText: string
+  secondaryText: string
+  lat: number
+  lng: number
 }
 
+// ── Free Nominatim geocoding (no API key needed) ──────────────────────────────
+async function searchNominatim(query: string): Promise<Prediction[]> {
+  try {
+    const params = new URLSearchParams({
+      q: query,
+      format: 'json',
+      limit: '6',
+      addressdetails: '1',
+    })
+    const res = await fetch(
+      `https://nominatim.openstreetmap.org/search?${params}`,
+      { headers: { 'Accept-Language': 'en' } }
+    )
+    if (!res.ok) return []
+    const data: NominatimResult[] = await res.json()
+
+    return data.map((item) => {
+      const city =
+        item.address.city ||
+        item.address.town ||
+        item.address.village ||
+        item.address.municipality ||
+        item.display_name.split(',')[0]
+      const secondary = [item.address.state || item.address.region, item.address.country]
+        .filter(Boolean)
+        .join(', ')
+      return {
+        place_id:      item.place_id,
+        mainText:      city,
+        secondaryText: secondary,
+        lat:           parseFloat(item.lat),
+        lng:           parseFloat(item.lon),
+      }
+    })
+  } catch {
+    return []
+  }
+}
+
+// ── Popular destinations (hardcoded lat/lng → instant, no API call) ───────────
 const POPULAR_DESTINATIONS = [
-  { label: 'Florence, Italy',     emoji: '🌿', desc: 'Hills & vineyards',  lat: 43.7696,  lng: 11.2558  },
-  { label: 'Amalfi Coast, Italy', emoji: '⛵', desc: 'Sea & cliffs',        lat: 40.6340,  lng: 14.6026  },
-  { label: 'Santorini, Greece',   emoji: '🏛️', desc: 'Iconic white views', lat: 36.3932,  lng: 25.4615  },
-  { label: 'Paris, France',       emoji: '🗼', desc: 'City of light',       lat: 48.8566,  lng: 2.3522   },
-  { label: 'Lake Como, Italy',    emoji: '🏔️', desc: 'Alpine elegance',    lat: 45.9764,  lng: 9.2708   },
-  { label: 'Barcelona, Spain',    emoji: '🎨', desc: 'Art & architecture',  lat: 41.3851,  lng: 2.1734   },
-  { label: 'Tuscany, Italy',      emoji: '🍷', desc: 'Countryside romance', lat: 43.7711,  lng: 11.2486  },
-  { label: 'Rome, Italy',         emoji: '🏟️', desc: 'Eternal city',       lat: 41.9028,  lng: 12.4964  },
-  { label: 'Bali, Indonesia',     emoji: '🌺', desc: 'Tropical paradise',   lat: -8.4095,  lng: 115.1889 },
-  { label: 'Dubai, UAE',          emoji: '✨', desc: 'Luxury & skyline',     lat: 25.2048,  lng: 55.2708  },
+  { label: 'Florence, Italy',     emoji: '🌿', desc: 'Hills & vineyards',   lat: 43.7696,  lng: 11.2558  },
+  { label: 'Amalfi Coast, Italy', emoji: '⛵', desc: 'Sea & cliffs',         lat: 40.6340,  lng: 14.6026  },
+  { label: 'Santorini, Greece',   emoji: '🏛️', desc: 'Iconic white views',  lat: 36.3932,  lng: 25.4615  },
+  { label: 'Paris, France',       emoji: '🗼', desc: 'City of light',        lat: 48.8566,  lng: 2.3522   },
+  { label: 'Lake Como, Italy',    emoji: '🏔️', desc: 'Alpine elegance',     lat: 45.9764,  lng: 9.2708   },
+  { label: 'Barcelona, Spain',    emoji: '🎨', desc: 'Art & architecture',   lat: 41.3851,  lng: 2.1734   },
+  { label: 'Tuscany, Italy',      emoji: '🍷', desc: 'Countryside romance',  lat: 43.7711,  lng: 11.2486  },
+  { label: 'Rome, Italy',         emoji: '🏟️', desc: 'Eternal city',        lat: 41.9028,  lng: 12.4964  },
+  { label: 'Bali, Indonesia',     emoji: '🌺', desc: 'Tropical paradise',    lat: -8.4095,  lng: 115.1889 },
+  { label: 'Dubai, UAE',          emoji: '✨', desc: 'Luxury & skyline',      lat: 25.2048,  lng: 55.2708  },
 ]
-
-function loadGoogleScript(apiKey: string): Promise<void> {
-  return new Promise((resolve) => {
-    if (typeof window !== 'undefined' && window.google?.maps?.places) { resolve(); return }
-    const existing = document.getElementById('gplaces')
-    if (existing) { existing.addEventListener('load', () => resolve()); return }
-    const s = document.createElement('script')
-    s.id = 'gplaces'
-    s.src = `https://maps.googleapis.com/maps/api/js?key=${apiKey}&libraries=places&language=en`
-    s.async = true; s.defer = true
-    s.onload = () => resolve()
-    document.head.appendChild(s)
-  })
-}
 
 export default function StepRegion() {
   const { data, updateData, nextStep } = useOnboardingStore()
@@ -49,31 +90,13 @@ export default function StepRegion() {
   const [predictions, setPredictions] = useState<Prediction[]>([])
   const [loading, setLoading]         = useState(false)
   const [confirmed, setConfirmed]     = useState(!!data.region)
-  const [ready, setReady]             = useState(false)
-  const acService = useRef<google.maps.places.AutocompleteService | null>(null)
-  const geocoder  = useRef<google.maps.Geocoder | null>(null)
-  const timer     = useRef<NodeJS.Timeout>()
+  const timer = useRef<NodeJS.Timeout>()
 
-  useEffect(() => {
-    const key = process.env.NEXT_PUBLIC_GOOGLE_PLACES_API_KEY
-    if (!key) return
-    loadGoogleScript(key).then(() => {
-      acService.current = new window.google.maps.places.AutocompleteService()
-      geocoder.current  = new window.google.maps.Geocoder()
-      setReady(true)
-    })
-  }, [])
-
-  const search = useCallback((query: string) => {
-    if (!acService.current) return
+  const search = useCallback(async (query: string) => {
     setLoading(true)
-    acService.current.getPlacePredictions(
-      { input: query, types: ['(cities)'], language: 'en' },
-      (results, status) => {
-        setLoading(false)
-        setPredictions(status === 'OK' && results ? (results as Prediction[]) : [])
-      }
-    )
+    const results = await searchNominatim(query)
+    setPredictions(results)
+    setLoading(false)
   }, [])
 
   const handleInput = (val: string) => {
@@ -81,26 +104,29 @@ export default function StepRegion() {
     setConfirmed(false)
     updateData({ region: val.trim() || null, locationLat: null, locationLng: null, locationPlaceId: null })
     clearTimeout(timer.current)
-    if (val.length > 2) timer.current = setTimeout(() => search(val), 350)
+    if (val.length > 2) timer.current = setTimeout(() => search(val), 400)
     else setPredictions([])
   }
 
-  const geocodePlaceId = useCallback((placeId: string, label: string) => {
-    const set = (lat: number | null, lng: number | null) => {
-      updateData({ region: label, locationPlaceId: placeId, locationLat: lat, locationLng: lng })
-      setInputValue(label); setPredictions([]); setConfirmed(true)
-    }
-    if (!geocoder.current) { set(null, null); return }
-    geocoder.current.geocode({ placeId }, (results, status) => {
-      if (status === 'OK' && results?.[0]) {
-        const loc = results[0].geometry.location
-        set(loc.lat(), loc.lng())
-      } else { set(null, null) }
+  const selectPrediction = (pred: Prediction) => {
+    const label = pred.secondaryText
+      ? `${pred.mainText}, ${pred.secondaryText}`
+      : pred.mainText
+    updateData({
+      region:          label,
+      locationLat:     pred.lat,
+      locationLng:     pred.lng,
+      locationPlaceId: String(pred.place_id),
     })
-  }, [updateData])
+    setInputValue(label)
+    setPredictions([])
+    setConfirmed(true)
+  }
 
   const handlePopular = (d: typeof POPULAR_DESTINATIONS[number]) => {
-    setInputValue(d.label); setPredictions([]); setConfirmed(true)
+    setInputValue(d.label)
+    setPredictions([])
+    setConfirmed(true)
     updateData({ region: d.label, locationLat: d.lat, locationLng: d.lng, locationPlaceId: null })
     setTimeout(() => nextStep(), 320)
   }
@@ -134,13 +160,13 @@ export default function StepRegion() {
               {predictions.map((pred) => (
                 <button
                   key={pred.place_id}
-                  onClick={() => geocodePlaceId(pred.place_id, pred.description)}
+                  onClick={() => selectPrediction(pred)}
                   className="w-full flex items-center gap-3 px-4 py-3 hover:bg-white/5 transition-colors text-left"
                 >
                   <MapPin size={14} className="text-rose-400 flex-shrink-0" />
                   <div>
-                    <div className="text-sm font-medium text-white">{pred.structured_formatting.main_text}</div>
-                    <div className="text-xs text-white/40">{pred.structured_formatting.secondary_text}</div>
+                    <div className="text-sm font-medium text-white">{pred.mainText}</div>
+                    <div className="text-xs text-white/40">{pred.secondaryText}</div>
                   </div>
                 </button>
               ))}
@@ -149,7 +175,7 @@ export default function StepRegion() {
         </AnimatePresence>
       </motion.div>
 
-      {/* Coordinates badge */}
+      {/* Coordinates confirmed badge */}
       <AnimatePresence>
         {data.locationLat && data.locationLng && (
           <motion.p

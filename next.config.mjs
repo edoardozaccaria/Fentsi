@@ -4,9 +4,9 @@ const nextConfig = {
     remotePatterns: [
       { protocol: 'https', hostname: 'images.unsplash.com' },
       { protocol: 'https', hostname: '*.supabase.co' },
-      { protocol: 'https', hostname: 'places.googleapis.com' },
-      { protocol: 'https', hostname: 'lh3.googleusercontent.com' },
-      { protocol: 'https', hostname: 'maps.googleapis.com' },
+      // Foursquare Places photos CDN
+      { protocol: 'https', hostname: 'fastly.4sqi.net' },
+      { protocol: 'https', hostname: '*.4sqi.net' },
     ],
   },
   experimental: {
