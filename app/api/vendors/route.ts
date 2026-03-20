@@ -76,13 +76,20 @@ async function searchCategory(
   const results = json.results ?? []
 
   return results.map((p: Record<string, unknown>) => {
-    const location = p.location as Record<string, unknown> | undefined
-    const photos   = p.photos as { prefix: string; suffix: string }[] | undefined
-    const cats     = p.categories as { name: string }[] | undefined
-    const rating   = typeof p.rating === 'number' ? p.rating : undefined
+    const location   = p.location as Record<string, unknown> | undefined
+    const photos     = p.photos as { prefix: string; suffix: string }[] | undefined
+    const cats       = p.categories as { name: string }[] | undefined
+    const rating     = typeof p.rating === 'number' ? p.rating : undefined
+    const vendorName = (p.name as string) ?? 'Unknown'
+    const address    = (location?.formatted_address ?? location?.address) as string | undefined
+
+    // Always provide a working website link: Foursquare website first, fallback to Google search
+    const website =
+      (p.website as string | undefined) ||
+      `https://www.google.com/search?q=${encodeURIComponent(`${vendorName} ${address ?? query}`)}`
 
     return {
-      name:          (p.name as string) ?? 'Unknown',
+      name:          vendorName,
       category:      category.charAt(0).toUpperCase() + category.slice(1).replace('_', ' '),
       description:   (p.description as string) ?? `${cats?.[0]?.name ?? category} service`,
       priceRange:    mapPrice(p.price as number | undefined),
@@ -91,9 +98,9 @@ async function searchCategory(
       reviewCount:   0,
       tags:          [category, 'verified', 'local'],
       googlePlaceId: p.fsq_id as string,
-      address:       (location?.formatted_address ?? location?.address) as string | undefined,
+      address,
       phone:         p.tel as string | undefined,
-      website:       p.website as string | undefined,
+      website,
       googleMapsUri: `https://foursquare.com/v/${p.fsq_id}`,
       photoUrl:      photos?.[0] ? buildPhotoUrl(photos[0]) : undefined,
     } as VendorSuggestion

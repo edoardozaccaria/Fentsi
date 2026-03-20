@@ -36,7 +36,7 @@ async function fetchRealVendors(
   baseUrl: string
 ): Promise<Record<string, VendorSuggestion[]>> {
   if (!data.locationLat || !data.locationLng) return {}
-  if (!process.env.GOOGLE_PLACES_API_KEY) return {}
+  if (!process.env.FOURSQUARE_API_KEY) return {}
 
   // Build category list: always include venue + selected services
   const categories = Array.from(
@@ -81,7 +81,7 @@ export async function POST(req: NextRequest) {
     let realVendors: Record<string, VendorSuggestion[]> = {}
     const hasLocation = !!(data.locationLat && data.locationLng)
 
-    if (hasLocation && process.env.GOOGLE_PLACES_API_KEY) {
+    if (hasLocation && process.env.FOURSQUARE_API_KEY) {
       console.log(`[generate-plan] Fetching real vendors near ${data.region} (${data.locationLat}, ${data.locationLng})`)
       realVendors = await fetchRealVendors(data, baseUrl)
       console.log(`[generate-plan] Found real vendors in ${Object.keys(realVendors).length} categories`)
@@ -127,7 +127,7 @@ export async function POST(req: NextRequest) {
       plan,
       eventId,
       meta: {
-        vendorsFromGooglePlaces: plan.vendorsFromGooglePlaces ?? false,
+        vendorsFromFoursquare: plan.vendorsFromGooglePlaces ?? false,
         vendorCategoriesSearched: Object.keys(realVendors).length,
         locationPinned: hasLocation,
       },

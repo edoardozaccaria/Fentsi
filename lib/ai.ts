@@ -15,7 +15,7 @@ const EVENT_TYPE_LABELS: Record<string, string> = {
   other:       'Special Event',
 }
 
-// ── Build prompt with real Google Places vendor data injected ─────────────────
+// ── Build prompt with real Foursquare vendor data injected ───────────────────
 function buildPrompt(data: OnboardingData, realVendors: Record<string, VendorSuggestion[]>): string {
   const locationDesc =
     data.locationType === 'chosen'
@@ -26,6 +26,11 @@ function buildPrompt(data: OnboardingData, realVendors: Record<string, VendorSug
 
   const hasRealVendors = Object.keys(realVendors).length > 0
 
+  // Build categories that need vendors: always venue + selected services
+  const allCategories = Array.from(
+    new Set(['venue', ...data.services.filter(Boolean)])
+  )
+
   const vendorContext = hasRealVendors
     ? Object.entries(realVendors)
         .map(([cat, vendors]) => {
@@ -33,13 +38,16 @@ function buildPrompt(data: OnboardingData, realVendors: Record<string, VendorSug
             .slice(0, 3)
             .map(
               (v, i) =>
-                `  ${i + 1}. ${v.name} | ${v.address || 'local area'} | Rating: ${v.rating}${v.reviewCount ? ` (${v.reviewCount} reviews)` : ''} | ${v.priceRange} | Website: ${v.website || 'n/a'} | Maps: ${v.googleMapsUri || 'n/a'}`
+                `  ${i + 1}. ${v.name} | ${v.address || 'local area'} | Rating: ${v.rating}/5 | ${v.priceRange} | Website: ${v.website} | Maps: ${v.googleMapsUri || 'n/a'}`
             )
             .join('\n')
           return `[${cat.toUpperCase()}]\n${list}`
         })
         .join('\n\n')
-    : 'No real vendor data available — suggest plausible, named vendors for the destination.'
+    : `No real vendor data available — create plausible, named vendors specific to ${data.region || 'the destination'}.`
+
+  const categoryCount = hasRealVendors ? Object.keys(realVendors).length : allCategories.length
+  const totalVendors  = categoryCount * 3
 
   return `You are Fentsi, a world-class AI event planner. Create a comprehensive, highly personalised event plan.
 
@@ -54,18 +62,22 @@ Style/Mood: ${data.styles.join(', ')}
 Priorities: ${data.priorities.join(', ')}
 Required services: ${data.services.join(', ')}
 
-═══ REAL LOCAL VENDORS (Google Places data for ${data.region || 'area'}) ═══
+═══ REAL LOCAL VENDORS (Foursquare Places data for ${data.region || 'area'}) ═══
 ${vendorContext}
 
 ═══ INSTRUCTIONS ═══
 ${hasRealVendors
-  ? `• Use the REAL vendors above as primary recommendations — their exact names, addresses, ratings
-• Write a personalised description and whyRecommended for each, tailored to THIS client's style/priorities
-• budgetAllocation = the euro amount allocated from the total budget for that vendor's category
-• Preserve website and googleMapsUri exactly as provided (do not modify URLs)
-• If a needed category has no real vendor, invent a plausible named local vendor`
-  : `• Suggest realistic, named vendors specific to ${data.region}
-• Make descriptions and recommendations specific to the client's style and priorities`}
+  ? `• OUTPUT EXACTLY 3 vendors per category that appears above (${totalVendors} vendors total)
+• Use the REAL vendor names, addresses, ratings, and website URLs exactly as provided — do NOT invent or modify them
+• For each vendor write a personalised "description" (2 sentences, tied to THIS client's style "${data.styles.join(', ')}" and event type)
+• For each vendor write a personalised "whyRecommended" (1 sentence, referencing the client's top priorities: ${data.priorities.slice(0, 2).join(' and ')})
+• budgetAllocation = the euro amount allocated per vendor from the category's budget slice
+• Copy "website" and "googleMapsUri" fields verbatim from the vendor data above — never change URLs
+• If a category has fewer than 3 real vendors, invent additional plausible named local vendors to reach exactly 3`
+  : `• OUTPUT EXACTLY 3 vendors for EACH of these categories: ${allCategories.join(', ')} (${totalVendors} vendors total)
+• Create realistic, named vendors specific to ${data.region || 'the destination'}
+• Each vendor description and whyRecommended must reference THIS client's style "${data.styles.join(', ')}" and priorities: ${data.priorities.slice(0, 2).join(', ')}
+• For website, use a realistic URL: https://[vendorname-slugified].${data.region?.split(',')[0]?.toLowerCase().replace(/\s+/g, '') || 'example'}.com`}
 • budgetBreakdown must sum to EXACTLY €${data.budget}
 • Allocate budget based on stated priorities: ${data.priorities.slice(0, 3).join(', ')}
 • Budget per guest: ~€${Math.round(data.budget / data.guestsCount)}
@@ -73,8 +85,8 @@ ${hasRealVendors
 Respond ONLY with valid JSON (no markdown, no code fences, no extra text):
 
 {
-  "title": "personalised event title",
-  "summary": "engaging 2-3 sentence description specific to this client and destination",
+  "title": "personalised event title referencing destination and style",
+  "summary": "engaging 2-3 sentence description specific to this client, destination, and mood",
   "locationDisplay": "${data.region || 'your destination'}",
   "budgetBreakdown": {
     "catering": 0, "photography": 0, "video": 0, "venue": 0,
@@ -83,29 +95,29 @@ Respond ONLY with valid JSON (no markdown, no code fences, no extra text):
   },
   "vendors": [
     {
-      "name": "exact name",
+      "name": "exact vendor name from data above",
       "category": "Category Label",
-      "description": "personalised description for this event",
+      "description": "2-sentence personalised description for this specific event and style",
       "priceRange": "€€",
       "rating": 4.8,
-      "reviewCount": 120,
-      "tags": ["tag1", "tag2", "tag3"],
-      "address": "full address",
-      "website": "https://...",
-      "googleMapsUri": "https://maps.google.com/...",
-      "phone": "+39...",
+      "reviewCount": 0,
+      "tags": ["style-tag", "location-tag", "service-tag"],
+      "address": "full address from vendor data",
+      "website": "https://... (exact URL from vendor data, never modify)",
+      "googleMapsUri": "https://foursquare.com/v/...",
+      "phone": "+39... or null",
       "budgetAllocation": 0,
-      "whyRecommended": "One sentence tailored to this client"
+      "whyRecommended": "One sentence referencing client priorities and style"
     }
   ],
   "timeline": [
     { "date": "12 months before", "task": "specific action", "priority": "high" }
   ],
-  "tips": ["tip1", "tip2", "tip3", "tip4", "tip5"],
+  "tips": ["personalised tip 1", "personalised tip 2", "tip3", "tip4", "tip5"],
   "score": 92
 }
 
-Include: 5-8 vendors, 10-12 timeline entries (from 12 months before to day-of), 5 specific tips.`
+Include: EXACTLY 3 vendors per category (${totalVendors} total), 10-12 timeline entries (12 months before → day-of), 5 personalised tips.`
 }
 
 // ── Main AI generation ────────────────────────────────────────────────────────
@@ -117,7 +129,7 @@ export async function generateEventPlan(
 
   const response = await getAnthropic().messages.create({
     model: 'claude-sonnet-4-6',
-    max_tokens: 6000,
+    max_tokens: 8000,
     system: 'You are Fentsi, the best AI event planner in the world. Always respond with valid JSON only — no markdown, no code blocks, no extra text.',
     messages: [{ role: 'user', content: prompt }],
   })
@@ -126,7 +138,8 @@ export async function generateEventPlan(
   const cleaned = raw.replace(/^```json\s*/i, '').replace(/\s*```$/i, '').trim()
   const parsed = JSON.parse(cleaned)
 
-  // Merge real vendor photo/maps data into AI-generated vendor objects
+  // Merge real vendor photo/maps/website data into AI-generated vendor objects
+  // Real data from Foursquare is ground-truth — preserve it over AI-hallucinated values
   const allReal = Object.values(realVendors).flat()
   const enrichedVendors: VendorSuggestion[] = (parsed.vendors ?? []).map((v: VendorSuggestion) => {
     const match = allReal.find(
@@ -134,9 +147,20 @@ export async function generateEventPlan(
         r.name.toLowerCase().includes(v.name.toLowerCase().split(' ')[0]) ||
         v.name.toLowerCase().includes(r.name.toLowerCase().split(' ')[0])
     )
-    return match
-      ? { ...match, ...v, photoUrl: match.photoUrl ?? v.photoUrl }
-      : v
+    if (!match) return v
+    return {
+      ...v,
+      // Foursquare ground-truth fields always win
+      name:          match.name,
+      address:       match.address   ?? v.address,
+      phone:         match.phone     ?? v.phone,
+      website:       match.website   ?? v.website,   // real URL always preserved
+      googleMapsUri: match.googleMapsUri ?? v.googleMapsUri,
+      photoUrl:      match.photoUrl  ?? v.photoUrl,
+      rating:        match.rating    ?? v.rating,
+      priceRange:    match.priceRange ?? v.priceRange,
+      // AI-written content fields stay (description, whyRecommended, tags, budgetAllocation)
+    }
   })
 
   return {
