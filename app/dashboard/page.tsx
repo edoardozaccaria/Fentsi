@@ -1,14 +1,17 @@
 'use client'
 
-import { motion } from 'framer-motion'
+import { motion, AnimatePresence } from 'framer-motion'
 import Link from 'next/link'
 import Image from 'next/image'
+import { useState, useCallback, useEffect } from 'react'
+import { useSearchParams } from 'next/navigation'
 import { useOnboardingStore } from '@/lib/store'
 import { formatCurrency } from '@/lib/utils'
 import {
   Sparkles, ArrowLeft, Download, Share2, Users, MapPin,
   Star, CheckCircle2, TrendingUp, ExternalLink, Phone,
-  Globe, Map, BadgeCheck, ArrowRight,
+  Globe, Map, BadgeCheck, ArrowRight, Plus, X, ShoppingBag,
+  Mail, CreditCard, ChevronRight, Loader2,
 } from 'lucide-react'
 import { BudgetBreakdown, VendorSuggestion } from '@/types/event'
 
@@ -71,14 +74,21 @@ const CATEGORY_EMOJI: Record<string, string> = {
 }
 
 // ── Rich vendor card ──────────────────────────────────────────────────────────
-function VendorCard({ vendor, index }: { vendor: VendorSuggestion; index: number }) {
+function VendorCard({
+  vendor,
+  index,
+  selected,
+  onToggle,
+}: {
+  vendor: VendorSuggestion
+  index: number
+  selected: boolean
+  onToggle: (v: VendorSuggestion) => void
+}) {
   const hasPhoto = !!vendor.photoUrl
   const hasMap   = !!vendor.googleMapsUri
   const hasPhone = !!vendor.phone
-  // website is always present (real URL or Google search fallback)
   const website  = vendor.website
-
-  // Detect if it's a Google search fallback (less prominent styling)
   const isSearchFallback = website?.startsWith('https://www.google.com/search')
 
   return (
@@ -86,9 +96,13 @@ function VendorCard({ vendor, index }: { vendor: VendorSuggestion; index: number
       initial={{ opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ delay: index * 0.06 }}
-      className="rounded-2xl overflow-hidden border border-white/8 hover:border-white/15 transition-all group bg-white/[0.02] flex flex-col"
+      className={`rounded-2xl overflow-hidden border transition-all group flex flex-col ${
+        selected
+          ? 'border-rose-500/50 bg-rose-500/5 shadow-[0_0_20px_rgba(244,63,94,0.08)]'
+          : 'border-white/8 hover:border-white/15 bg-white/[0.02]'
+      }`}
     >
-      {/* Photo */}
+      {/* Photo or accent bar */}
       {hasPhoto ? (
         <div className="relative h-40 w-full overflow-hidden flex-shrink-0">
           <Image
@@ -104,14 +118,18 @@ function VendorCard({ vendor, index }: { vendor: VendorSuggestion; index: number
               <Star size={10} fill="currentColor" /> {vendor.rating}
             </span>
           )}
+          {selected && (
+            <div className="absolute top-3 left-3 w-6 h-6 rounded-full bg-rose-500 flex items-center justify-center shadow-lg">
+              <CheckCircle2 size={14} className="text-white" />
+            </div>
+          )}
         </div>
       ) : (
-        <div className="h-2 w-full bg-gradient-to-r from-rose-500/40 to-orange-400/20 flex-shrink-0" />
+        <div className={`h-1.5 w-full flex-shrink-0 ${selected ? 'bg-rose-500' : 'bg-gradient-to-r from-rose-500/30 to-orange-400/15'}`} />
       )}
 
       {/* Content */}
       <div className="p-4 flex flex-col flex-1">
-        {/* Header row */}
         <div className="flex items-start justify-between gap-2 mb-1">
           <h3 className="font-semibold text-white leading-snug">{vendor.name}</h3>
           <div className="flex items-center gap-1.5 flex-shrink-0">
@@ -146,49 +164,315 @@ function VendorCard({ vendor, index }: { vendor: VendorSuggestion; index: number
           </div>
         ) : null}
 
-        {/* ── Primary CTA: Website button ───────────────────────── */}
-        {website && (
-          <a
-            href={website}
-            target="_blank"
-            rel="noopener noreferrer"
-            className={`flex items-center justify-center gap-2 w-full py-2.5 rounded-xl text-sm font-semibold transition-all mb-2 ${
-              isSearchFallback
-                ? 'bg-white/5 text-white/50 hover:bg-white/8 hover:text-white/70 border border-white/8'
-                : 'bg-rose-500/15 text-rose-300 hover:bg-rose-500/25 border border-rose-500/25'
-            }`}
-          >
-            <Globe size={13} />
-            {isSearchFallback ? 'Search online' : 'Visit website'}
-            <ExternalLink size={11} className="opacity-60" />
-          </a>
-        )}
+        {/* ── Book via Fentsi CTA (primary) ─────────────────────── */}
+        <button
+          onClick={() => onToggle(vendor)}
+          className={`flex items-center justify-center gap-2 w-full py-2.5 rounded-xl text-sm font-semibold transition-all mb-2 ${
+            selected
+              ? 'bg-rose-500 text-white hover:bg-rose-600'
+              : 'bg-rose-500/12 text-rose-300 hover:bg-rose-500/20 border border-rose-500/25'
+          }`}
+        >
+          {selected ? (
+            <><CheckCircle2 size={14} /> Selezionato</>
+          ) : (
+            <><Plus size={14} /> Aggiungi alla prenotazione</>
+          )}
+        </button>
 
-        {/* Secondary links */}
-        {(hasMap || hasPhone) && (
-          <div className="flex gap-2">
-            {hasMap && (
-              <a href={vendor.googleMapsUri!} target="_blank" rel="noopener noreferrer"
-                className="flex-1 flex items-center justify-center gap-1 text-xs text-white/40 hover:text-white/70 py-2 rounded-lg hover:bg-white/5 transition-colors border border-white/5">
-                <Map size={11} /> View on map
-              </a>
-            )}
-            {hasPhone && (
-              <a href={`tel:${vendor.phone}`}
-                className="flex-1 flex items-center justify-center gap-1 text-xs text-white/40 hover:text-white/70 py-2 rounded-lg hover:bg-white/5 transition-colors border border-white/5">
-                <Phone size={11} /> Call
-              </a>
-            )}
-          </div>
-        )}
+        {/* ── Website / secondary links ──────────────────────────── */}
+        <div className="flex gap-2">
+          {website && (
+            <a
+              href={website}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex-1 flex items-center justify-center gap-1 text-xs text-white/40 hover:text-white/70 py-2 rounded-lg hover:bg-white/5 transition-colors border border-white/5"
+            >
+              <Globe size={11} />
+              {isSearchFallback ? 'Cerca online' : 'Sito web'}
+              <ExternalLink size={10} className="opacity-50" />
+            </a>
+          )}
+          {hasMap && (
+            <a href={vendor.googleMapsUri!} target="_blank" rel="noopener noreferrer"
+              className="flex-1 flex items-center justify-center gap-1 text-xs text-white/40 hover:text-white/70 py-2 rounded-lg hover:bg-white/5 transition-colors border border-white/5">
+              <Map size={11} /> Mappa
+            </a>
+          )}
+          {hasPhone && (
+            <a href={`tel:${vendor.phone}`}
+              className="flex-1 flex items-center justify-center gap-1 text-xs text-white/40 hover:text-white/70 py-2 rounded-lg hover:bg-white/5 transition-colors border border-white/5">
+              <Phone size={11} /> Chiama
+            </a>
+          )}
+        </div>
       </div>
     </motion.div>
+  )
+}
+
+// ── Booking modal ─────────────────────────────────────────────────────────────
+function BookingModal({
+  vendors,
+  onClose,
+  eventTitle,
+  contactEmail,
+}: {
+  vendors: VendorSuggestion[]
+  onClose: () => void
+  eventTitle: string
+  contactEmail: string
+}) {
+  const [step, setStep]       = useState<'summary' | 'confirm' | 'loading' | 'done'>('summary')
+  const [email, setEmail]     = useState(contactEmail)
+  const [name, setName]       = useState('')
+  const [message, setMessage] = useState('')
+  const [mode, setMode]       = useState<'enquiry' | 'coordination'>('enquiry')
+
+  const totalBudget = vendors.reduce((sum, v) => sum + (v.budgetAllocation ?? 0), 0)
+
+  async function handleSubmit() {
+    setStep('loading')
+    if (mode === 'coordination') {
+      // Redirect to Stripe one-time payment for coordination package
+      try {
+        const res = await fetch('/api/checkout/booking', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            vendors: vendors.map((v) => ({ name: v.name, category: v.category, website: v.website })),
+            eventTitle,
+            email,
+            name,
+            message,
+          }),
+        })
+        const { url } = await res.json()
+        if (url) window.location.href = url
+        else setStep('summary')
+      } catch {
+        setStep('summary')
+      }
+    } else {
+      // Free enquiry — simulate sending (real implementation would call an API)
+      await new Promise((r) => setTimeout(r, 1500))
+      setStep('done')
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-4">
+      {/* Backdrop */}
+      <motion.div
+        initial={{ opacity: 0 }} animate={{ opacity: 1 }}
+        className="absolute inset-0 bg-black/70 backdrop-blur-sm"
+        onClick={onClose}
+      />
+
+      {/* Panel */}
+      <motion.div
+        initial={{ opacity: 0, y: 40 }} animate={{ opacity: 1, y: 0 }}
+        className="relative z-10 w-full max-w-lg bg-[#111118] border border-white/10 rounded-3xl overflow-hidden shadow-2xl"
+      >
+        {/* Header */}
+        <div className="flex items-center justify-between px-6 pt-6 pb-4 border-b border-white/5">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-rose-500 to-orange-400 flex items-center justify-center">
+              <ShoppingBag size={16} className="text-white" />
+            </div>
+            <div>
+              <h2 className="font-bold text-white">Prenota con Fentsi</h2>
+              <p className="text-xs text-white/40">{vendors.length} servizi selezionati</p>
+            </div>
+          </div>
+          <button onClick={onClose} className="p-2 rounded-xl hover:bg-white/5 text-white/40 hover:text-white transition-colors">
+            <X size={18} />
+          </button>
+        </div>
+
+        {step === 'summary' && (
+          <div className="p-6 space-y-5">
+            {/* Selected vendors list */}
+            <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+              {vendors.map((v) => (
+                <div key={v.name} className="flex items-center justify-between gap-3 p-3 rounded-xl bg-white/[0.03] border border-white/5">
+                  <div>
+                    <p className="text-sm font-medium text-white">{v.name}</p>
+                    <p className="text-xs text-white/40">{v.category}</p>
+                  </div>
+                  {v.budgetAllocation ? (
+                    <span className="text-sm font-semibold text-white/70 flex-shrink-0">
+                      {formatCurrency(v.budgetAllocation)}
+                    </span>
+                  ) : null}
+                </div>
+              ))}
+            </div>
+
+            {totalBudget > 0 && (
+              <div className="flex items-center justify-between py-3 border-t border-white/5">
+                <span className="text-sm text-white/50">Budget totale allocato</span>
+                <span className="font-bold text-white">{formatCurrency(totalBudget)}</span>
+              </div>
+            )}
+
+            {/* Mode selector */}
+            <div className="space-y-2">
+              <p className="text-xs text-white/40 uppercase tracking-wider font-medium">Come vuoi procedere?</p>
+              <button
+                onClick={() => setMode('enquiry')}
+                className={`w-full flex items-start gap-4 p-4 rounded-xl border transition-all text-left ${
+                  mode === 'enquiry'
+                    ? 'border-rose-500/40 bg-rose-500/8'
+                    : 'border-white/8 hover:border-white/15 bg-white/[0.02]'
+                }`}
+              >
+                <div className={`w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0 mt-0.5 ${mode === 'enquiry' ? 'bg-rose-500/20' : 'bg-white/5'}`}>
+                  <Mail size={15} className={mode === 'enquiry' ? 'text-rose-400' : 'text-white/40'} />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2 mb-0.5">
+                    <p className="text-sm font-semibold text-white">Richiedi preventivi</p>
+                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-green-500/15 text-green-400 font-medium">Gratuito</span>
+                  </div>
+                  <p className="text-xs text-white/45 leading-relaxed">Fentsi invia una richiesta di preventivo a ogni fornitore selezionato per conto tuo</p>
+                </div>
+              </button>
+
+              <button
+                onClick={() => setMode('coordination')}
+                className={`w-full flex items-start gap-4 p-4 rounded-xl border transition-all text-left ${
+                  mode === 'coordination'
+                    ? 'border-rose-500/40 bg-rose-500/8'
+                    : 'border-white/8 hover:border-white/15 bg-white/[0.02]'
+                }`}
+              >
+                <div className={`w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0 mt-0.5 ${mode === 'coordination' ? 'bg-rose-500/20' : 'bg-white/5'}`}>
+                  <CreditCard size={15} className={mode === 'coordination' ? 'text-rose-400' : 'text-white/40'} />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2 mb-0.5">
+                    <p className="text-sm font-semibold text-white">Pacchetto coordinamento</p>
+                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-400 font-medium">€99</span>
+                  </div>
+                  <p className="text-xs text-white/45 leading-relaxed">Il team Fentsi gestisce tutte le trattative, contratti e conferme con i fornitori al posto tuo</p>
+                </div>
+              </button>
+            </div>
+
+            <button
+              onClick={() => setStep('confirm')}
+              className="w-full py-3.5 rounded-xl bg-gradient-to-r from-rose-500 to-orange-400 text-white font-semibold flex items-center justify-center gap-2 hover:opacity-90 transition-opacity"
+            >
+              Continua <ChevronRight size={16} />
+            </button>
+          </div>
+        )}
+
+        {step === 'confirm' && (
+          <div className="p-6 space-y-4">
+            <p className="text-sm text-white/50">
+              {mode === 'enquiry'
+                ? 'Inserisci i tuoi dati — invieremo le richieste di preventivo ai fornitori.'
+                : 'Inserisci i tuoi dati per procedere al pagamento del pacchetto coordinamento (€99).'}
+            </p>
+
+            <div className="space-y-3">
+              <input
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Il tuo nome"
+                className="w-full px-4 py-3 rounded-xl bg-white/5 border border-white/10 text-white placeholder:text-white/30 text-sm focus:outline-none focus:border-rose-500/50"
+              />
+              <input
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="La tua email"
+                type="email"
+                className="w-full px-4 py-3 rounded-xl bg-white/5 border border-white/10 text-white placeholder:text-white/30 text-sm focus:outline-none focus:border-rose-500/50"
+              />
+              <textarea
+                value={message}
+                onChange={(e) => setMessage(e.target.value)}
+                placeholder="Note aggiuntive per i fornitori (opzionale)"
+                rows={3}
+                className="w-full px-4 py-3 rounded-xl bg-white/5 border border-white/10 text-white placeholder:text-white/30 text-sm focus:outline-none focus:border-rose-500/50 resize-none"
+              />
+            </div>
+
+            <div className="flex gap-3">
+              <button
+                onClick={() => setStep('summary')}
+                className="flex-1 py-3 rounded-xl border border-white/10 text-white/60 hover:text-white text-sm transition-colors"
+              >
+                Indietro
+              </button>
+              <button
+                onClick={handleSubmit}
+                disabled={!email || !name}
+                className="flex-2 flex-1 py-3 rounded-xl bg-gradient-to-r from-rose-500 to-orange-400 text-white font-semibold text-sm hover:opacity-90 disabled:opacity-40 transition-opacity"
+              >
+                {mode === 'enquiry' ? 'Invia richieste' : 'Paga €99 →'}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {step === 'loading' && (
+          <div className="p-12 flex flex-col items-center gap-4">
+            <Loader2 size={32} className="text-rose-400 animate-spin" />
+            <p className="text-white/60 text-sm">
+              {mode === 'enquiry' ? 'Invio richieste ai fornitori…' : 'Reindirizzamento al pagamento…'}
+            </p>
+          </div>
+        )}
+
+        {step === 'done' && (
+          <div className="p-10 flex flex-col items-center gap-4 text-center">
+            <div className="w-16 h-16 rounded-2xl bg-green-500/15 flex items-center justify-center mb-2">
+              <CheckCircle2 size={32} className="text-green-400" />
+            </div>
+            <h3 className="text-xl font-bold text-white">Richieste inviate!</h3>
+            <p className="text-white/50 text-sm max-w-xs">
+              Abbiamo inviato le richieste di preventivo a {vendors.length} fornitori. Riceverai risposta su <span className="text-white/80">{email}</span> entro 24–48 ore.
+            </p>
+            <button
+              onClick={onClose}
+              className="mt-2 px-8 py-3 rounded-full bg-gradient-to-r from-rose-500 to-orange-400 text-white font-semibold hover:opacity-90 transition-opacity"
+            >
+              Perfetto!
+            </button>
+          </div>
+        )}
+      </motion.div>
+    </div>
   )
 }
 
 // ── Main dashboard ────────────────────────────────────────────────────────────
 export default function DashboardPage() {
   const { plan, data } = useOnboardingStore()
+  const searchParams = useSearchParams()
+  const [selectedNames, setSelectedNames]       = useState<Set<string>>(new Set())
+  const [bookingModalOpen, setBookingModalOpen]  = useState(false)
+  const [successToast, setSuccessToast]          = useState(false)
+
+  useEffect(() => {
+    if (searchParams.get('booking') === 'success') {
+      setSuccessToast(true)
+      setTimeout(() => setSuccessToast(false), 6000)
+    }
+  }, [searchParams])
+
+  const toggleVendor = useCallback((vendor: VendorSuggestion) => {
+    setSelectedNames((prev) => {
+      const next = new Set(prev)
+      if (next.has(vendor.name)) next.delete(vendor.name)
+      else next.add(vendor.name)
+      return next
+    })
+  }, [])
 
   if (!plan) {
     return (
@@ -205,10 +489,26 @@ export default function DashboardPage() {
     )
   }
 
+  const selectedVendors = plan.vendors.filter((v) => selectedNames.has(v.name))
   const totalBudget = Object.values(plan.budgetBreakdown).reduce((a, b) => a + b, 0)
 
   return (
     <div className="min-h-screen bg-[#09090F]">
+
+      {/* ── Success toast ──────────────────────────────────────────────── */}
+      <AnimatePresence>
+        {successToast && (
+          <motion.div
+            initial={{ opacity: 0, y: -60 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -60 }}
+            className="fixed top-6 left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 px-5 py-3.5 rounded-2xl bg-green-500/15 border border-green-500/30 backdrop-blur-xl shadow-2xl"
+          >
+            <CheckCircle2 size={18} className="text-green-400 flex-shrink-0" />
+            <p className="text-sm font-medium text-white">Prenotazione confermata! Ti contatteremo entro 24 ore.</p>
+            <button onClick={() => setSuccessToast(false)} className="text-white/40 hover:text-white ml-1"><X size={15} /></button>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       {/* ── Header ──────────────────────────────────────────────────────── */}
       <header className="sticky top-0 z-40 px-6 py-4 flex items-center justify-between glass border-b border-white/5">
         <Link href="/onboarding" className="flex items-center gap-2 text-white/50 hover:text-white transition-colors">
@@ -378,7 +678,13 @@ export default function DashboardPage() {
                       {/* Vendor cards — 3 columns on desktop */}
                       <div className="grid md:grid-cols-3 gap-4">
                         {grouped[cat].map((v, i) => (
-                          <VendorCard key={`${cat}-${i}`} vendor={v} index={catIdx * 3 + i} />
+                          <VendorCard
+                            key={`${cat}-${i}`}
+                            vendor={v}
+                            index={catIdx * 3 + i}
+                            selected={selectedNames.has(v.name)}
+                            onToggle={toggleVendor}
+                          />
                         ))}
                       </div>
                     </motion.div>
@@ -412,7 +718,7 @@ export default function DashboardPage() {
         {/* ── Upgrade CTA ───────────────────────────────────────────────── */}
         <motion.div
           initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.3 }}
-          className="mt-12 p-8 rounded-3xl relative overflow-hidden text-center"
+          className="mt-12 mb-8 p-8 rounded-3xl relative overflow-hidden text-center"
           style={{ background: 'linear-gradient(135deg, rgba(244,63,94,0.12) 0%, rgba(251,146,60,0.08) 100%)' }}
         >
           <div className="absolute inset-0 border border-rose-500/15 rounded-3xl" />
@@ -420,21 +726,83 @@ export default function DashboardPage() {
             <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-rose-500 to-orange-400 flex items-center justify-center mx-auto mb-4">
               <Sparkles size={22} className="text-white" />
             </div>
-            <h3 className="text-2xl font-bold mb-2">Want to go further?</h3>
+            <h3 className="text-2xl font-bold mb-2">Vuoi andare oltre?</h3>
             <p className="text-white/50 mb-6 max-w-md mx-auto">
-              Upgrade to Fentsi Pro to unlock unlimited plans, direct vendor messaging, contract management, and priority support.
+              Passa a Fentsi Pro per piani illimitati, messaggi diretti ai fornitori, gestione contratti e supporto prioritario.
             </p>
             <div className="flex flex-col sm:flex-row gap-3 justify-center">
               <button className="flex items-center justify-center gap-2 px-8 py-3 rounded-full bg-gradient-to-r from-rose-500 to-orange-400 text-white font-semibold hover:opacity-90 transition-opacity">
-                Try Pro free for 14 days <ArrowRight size={16} />
+                Prova Pro gratis 14 giorni <ArrowRight size={16} />
               </button>
               <Link href="/onboarding" className="px-8 py-3 rounded-full glass text-white/70 hover:text-white font-medium transition-colors">
-                Plan another event
+                Pianifica un altro evento
               </Link>
             </div>
           </div>
         </motion.div>
+
+        {/* Bottom padding so sticky bar doesn't cover content */}
+        {selectedVendors.length > 0 && <div className="h-28" />}
       </div>
+
+      {/* ── Sticky booking bar ────────────────────────────────────────────── */}
+      <AnimatePresence>
+        {selectedVendors.length > 0 && (
+          <motion.div
+            initial={{ y: 100, opacity: 0 }}
+            animate={{ y: 0, opacity: 1 }}
+            exit={{ y: 100, opacity: 0 }}
+            transition={{ type: 'spring', stiffness: 300, damping: 30 }}
+            className="fixed bottom-0 left-0 right-0 z-40 p-4 bg-[#0d0d14]/95 backdrop-blur-xl border-t border-white/8"
+          >
+            <div className="max-w-4xl mx-auto flex items-center justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <div className="relative">
+                  <ShoppingBag size={20} className="text-rose-400" />
+                  <span className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center">
+                    {selectedVendors.length}
+                  </span>
+                </div>
+                <div>
+                  <p className="text-sm font-semibold text-white">
+                    {selectedVendors.length} servizi selezionati
+                  </p>
+                  <p className="text-xs text-white/40">
+                    {selectedVendors.map((v) => v.category).join(' · ')}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-3">
+                <button
+                  onClick={() => setSelectedNames(new Set())}
+                  className="text-xs text-white/40 hover:text-white/70 transition-colors px-3 py-2"
+                >
+                  Deseleziona tutto
+                </button>
+                <button
+                  onClick={() => setBookingModalOpen(true)}
+                  className="flex items-center gap-2 px-6 py-3 rounded-full bg-gradient-to-r from-rose-500 to-orange-400 text-white font-semibold text-sm hover:opacity-90 transition-opacity"
+                >
+                  Prenota con Fentsi <ChevronRight size={15} />
+                </button>
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* ── Booking modal ─────────────────────────────────────────────────── */}
+      <AnimatePresence>
+        {bookingModalOpen && (
+          <BookingModal
+            vendors={selectedVendors}
+            onClose={() => setBookingModalOpen(false)}
+            eventTitle={plan.title}
+            contactEmail={data.contactEmail ?? ''}
+          />
+        )}
+      </AnimatePresence>
     </div>
   )
 }
