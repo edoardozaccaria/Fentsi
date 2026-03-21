@@ -2,7 +2,10 @@ import Stripe from 'stripe'
 
 // Lazy — not instantiated at module level (would crash Next.js build without env vars)
 export function getStripe() {
-  return new Stripe(process.env.STRIPE_SECRET_KEY!, {
+  if (!process.env.STRIPE_SECRET_KEY) {
+    throw new Error('STRIPE_SECRET_KEY is not configured')
+  }
+  return new Stripe(process.env.STRIPE_SECRET_KEY, {
     apiVersion: '2024-06-20',
   })
 }
@@ -11,7 +14,7 @@ export const PLANS = {
   single: {
     name: 'Single Event',
     price: 4.99,
-    priceId: process.env.STRIPE_SINGLE_PRICE_ID || 'price_single',
+    priceId: process.env.STRIPE_SINGLE_PRICE_ID || null,
     features: [
       '1 piano AI completo',
       'Fornitori reali Foursquare',
@@ -21,12 +24,11 @@ export const PLANS = {
     ],
     eventsLimit: 1,
     oneTime: true,
-    // API cost per event: ~€0.07 → margin ~€4.92 (98%)
   },
   pro: {
     name: 'Pro',
     price: 29,
-    priceId: process.env.STRIPE_PRO_PRICE_ID || 'price_pro',
+    priceId: process.env.STRIPE_PRO_PRICE_ID || null,
     features: [
       'Fino a 30 piani/mese',
       'Fornitori premium filtrati per budget',
@@ -36,12 +38,11 @@ export const PLANS = {
     ],
     eventsLimit: 30,
     oneTime: false,
-    // API cost: max 30 × €0.09 = €2.70/mese → margin ~€26.30 (91%)
   },
   agency: {
     name: 'Agency',
     price: 249,
-    priceId: process.env.STRIPE_AGENCY_PRICE_ID || 'price_agency',
+    priceId: process.env.STRIPE_AGENCY_PRICE_ID || null,
     features: [
       'Piani illimitati (fair use 200/mese)',
       'Multi-utente fino a 10 seats',
@@ -53,7 +54,6 @@ export const PLANS = {
     ],
     eventsLimit: 200,
     oneTime: false,
-    // API cost: max 200 × €0.09 = €18/mese → margin ~€231 (93%)
   },
 } as const
 
@@ -62,8 +62,7 @@ export const ONE_TIME_PRODUCTS = {
   coordination: {
     name: 'Pacchetto Coordinamento',
     price: 99,
-    priceId: process.env.STRIPE_COORDINATION_PRICE_ID || 'price_coordination',
-    // API cost: ~€0.07 (Claude) + ~€1.64 (Stripe 1.4%+€0.25 on €99) = ~€1.71 → margin ~€97.29 (98%)
+    priceId: process.env.STRIPE_COORDINATION_PRICE_ID || null,
     description: 'Il team Fentsi gestisce trattative, contratti e conferme con tutti i fornitori selezionati',
   },
 } as const

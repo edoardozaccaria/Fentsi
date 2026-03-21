@@ -2,10 +2,11 @@
 
 import React from 'react'
 import { Toaster } from 'react-hot-toast'
+import { AuthProvider } from '@/lib/auth-context'
 
 export default function Providers({ children }: { children: React.ReactNode }) {
   return (
-    <>
+    <AuthProvider>
       {children}
       <Toaster
         position="bottom-center"
@@ -18,6 +19,6 @@ export default function Providers({ children }: { children: React.ReactNode }) {
           },
         }}
       />
-    </>
+    </AuthProvider>
   )
 }

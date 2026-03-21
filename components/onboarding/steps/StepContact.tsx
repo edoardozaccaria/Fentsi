@@ -9,6 +9,8 @@ import toast from 'react-hot-toast'
 import StepButton from '@/components/ui/StepButton'
 import { User, Mail, Phone, Lock, Sparkles } from 'lucide-react'
 
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+
 export default function StepContact() {
   const { data, updateData, setPlan, setGenerating, isGenerating, setEventId } = useOnboardingStore()
   const router = useRouter()
@@ -17,7 +19,7 @@ export default function StepContact() {
   const validate = () => {
     const errs: Record<string, string> = {}
     if (!data.contactName.trim()) errs.name = 'Name is required'
-    if (!data.contactEmail.trim() || !data.contactEmail.includes('@'))
+    if (!data.contactEmail.trim() || !EMAIL_REGEX.test(data.contactEmail))
       errs.email = 'Please enter a valid email'
     return errs
   }
@@ -32,24 +34,32 @@ export default function StepContact() {
     setGenerating(true)
 
     try {
-      // Call the API to generate plan
       const response = await fetch('/api/generate-plan', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(data),
       })
 
-      if (!response.ok) throw new Error('API error')
+      if (response.status === 429) {
+        toast.error('Too many requests. Please wait a few minutes.')
+        return
+      }
+
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({}))
+        throw new Error(errorData.error || 'Failed to generate plan')
+      }
 
       const result = await response.json()
       setPlan(result.plan)
       setEventId(result.eventId)
       router.push(`/dashboard?id=${result.eventId}`)
-    } catch {
+    } catch (err) {
+      console.error('Plan generation error:', err)
       // Fallback to mock plan for development
       const mockPlan = getMockPlan(data)
       setPlan(mockPlan)
-      toast.success('Plan created! (demo mode)')
+      toast('Plan created in demo mode', { icon: '\u2139\uFE0F' })
       router.push('/dashboard')
     } finally {
       setGenerating(false)

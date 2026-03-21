@@ -1,14 +1,16 @@
 /**
- * /api/vendors
+ * POST /api/vendors
  *
  * Searches Foursquare Places for real vendors near a given lat/lng.
  * Called server-side from /api/generate-plan so the API key stays private.
  *
- * POST body: { lat, lng, categories, eventType, radiusMeters }
+ * POST body: { lat, lng, categories, radiusMeters }
  */
 
 import { NextRequest, NextResponse } from 'next/server'
 import { VendorSuggestion } from '@/types/event'
+import { validateVendorSearch } from '@/lib/validations'
+import { checkRateLimit, getClientIp } from '@/lib/rate-limit'
 
 export const dynamic = 'force-dynamic'
 
@@ -30,11 +32,11 @@ const CATEGORY_QUERIES: Record<string, string> = {
 // ── Map Foursquare price (1–4) to readable string ────────────────────────────
 function mapPrice(price?: number): string {
   switch (price) {
-    case 1: return '€'
-    case 2: return '€€'
-    case 3: return '€€€'
-    case 4: return '€€€€'
-    default: return '€€'
+    case 1: return '\u20AC'
+    case 2: return '\u20AC\u20AC'
+    case 3: return '\u20AC\u20AC\u20AC'
+    case 4: return '\u20AC\u20AC\u20AC\u20AC'
+    default: return '\u20AC\u20AC'
   }
 }
 
@@ -60,70 +62,102 @@ async function searchCategory(
     fields: 'fsq_id,name,location,rating,tel,website,categories,photos,description,price',
   })
 
-  const res = await fetch(`https://api.foursquare.com/v3/places/search?${params}`, {
-    headers: {
-      Authorization: apiKey,
-      Accept: 'application/json',
-    },
-  })
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), 10000) // 10s timeout
 
-  if (!res.ok) {
-    console.error(`Foursquare error for ${category}:`, await res.text())
+  try {
+    const res = await fetch(`https://api.foursquare.com/v3/places/search?${params}`, {
+      headers: {
+        Authorization: apiKey,
+        Accept: 'application/json',
+      },
+      signal: controller.signal,
+    })
+
+    if (!res.ok) {
+      console.error(`Foursquare error for ${category}:`, res.status)
+      return []
+    }
+
+    const json = await res.json()
+    const results = json.results ?? []
+
+    return results.map((p: Record<string, unknown>) => {
+      const location   = p.location as Record<string, unknown> | undefined
+      const photos     = p.photos as { prefix: string; suffix: string }[] | undefined
+      const cats       = p.categories as { name: string }[] | undefined
+      const rating     = typeof p.rating === 'number' ? p.rating : undefined
+      const vendorName = typeof p.name === 'string' ? p.name : 'Unknown'
+      const address    = typeof location?.formatted_address === 'string'
+        ? location.formatted_address
+        : typeof location?.address === 'string'
+          ? location.address as string
+          : undefined
+
+      // Always provide a working website link
+      const rawWebsite = typeof p.website === 'string' ? p.website : undefined
+      const website = rawWebsite ||
+        `https://www.google.com/search?q=${encodeURIComponent(`${vendorName} ${address ?? query}`)}`
+
+      return {
+        name:          vendorName,
+        category:      category.charAt(0).toUpperCase() + category.slice(1).replace('_', ' '),
+        description:   typeof p.description === 'string' ? p.description : `${cats?.[0]?.name ?? category} service`,
+        priceRange:    mapPrice(typeof p.price === 'number' ? p.price : undefined),
+        rating:        rating ? Math.round((rating / 2) * 10) / 10 : 4.5,
+        reviewCount:   0,
+        tags:          [category, 'verified', 'local'],
+        googlePlaceId: typeof p.fsq_id === 'string' ? p.fsq_id : undefined,
+        address,
+        phone:         typeof p.tel === 'string' ? p.tel : undefined,
+        website,
+        googleMapsUri: typeof p.fsq_id === 'string' ? `https://foursquare.com/v/${p.fsq_id}` : undefined,
+        photoUrl:      photos?.[0] ? buildPhotoUrl(photos[0]) : undefined,
+      } as VendorSuggestion
+    })
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      console.error(`Foursquare timeout for ${category}`)
+    }
     return []
+  } finally {
+    clearTimeout(timeout)
   }
-
-  const json = await res.json()
-  const results = json.results ?? []
-
-  return results.map((p: Record<string, unknown>) => {
-    const location   = p.location as Record<string, unknown> | undefined
-    const photos     = p.photos as { prefix: string; suffix: string }[] | undefined
-    const cats       = p.categories as { name: string }[] | undefined
-    const rating     = typeof p.rating === 'number' ? p.rating : undefined
-    const vendorName = (p.name as string) ?? 'Unknown'
-    const address    = (location?.formatted_address ?? location?.address) as string | undefined
-
-    // Always provide a working website link: Foursquare website first, fallback to Google search
-    const website =
-      (p.website as string | undefined) ||
-      `https://www.google.com/search?q=${encodeURIComponent(`${vendorName} ${address ?? query}`)}`
-
-    return {
-      name:          vendorName,
-      category:      category.charAt(0).toUpperCase() + category.slice(1).replace('_', ' '),
-      description:   (p.description as string) ?? `${cats?.[0]?.name ?? category} service`,
-      priceRange:    mapPrice(p.price as number | undefined),
-      // Foursquare rates out of 10 → convert to /5 scale
-      rating:        rating ? Math.round((rating / 2) * 10) / 10 : 4.5,
-      reviewCount:   0,
-      tags:          [category, 'verified', 'local'],
-      googlePlaceId: p.fsq_id as string,
-      address,
-      phone:         p.tel as string | undefined,
-      website,
-      googleMapsUri: `https://foursquare.com/v/${p.fsq_id}`,
-      photoUrl:      photos?.[0] ? buildPhotoUrl(photos[0]) : undefined,
-    } as VendorSuggestion
-  })
 }
 
 // ── Route handler ─────────────────────────────────────────────────────────────
 export async function POST(req: NextRequest) {
   try {
-    const { lat, lng, categories, radiusMeters = 40000 } = await req.json()
+    // Rate limit: 20 vendor searches per minute per IP
+    const ip = getClientIp(req)
+    const rateCheck = checkRateLimit(`vendors:${ip}`, { maxRequests: 20, windowSeconds: 60 })
+    if (!rateCheck.allowed) {
+      return NextResponse.json({ error: 'Rate limit exceeded' }, { status: 429 })
+    }
 
     const apiKey = process.env.FOURSQUARE_API_KEY
     if (!apiKey) {
       return NextResponse.json({ error: 'Foursquare API key not configured' }, { status: 503 })
     }
 
-    if (!lat || !lng || !categories?.length) {
-      return NextResponse.json({ error: 'lat, lng, and categories are required' }, { status: 400 })
+    // Parse and validate input
+    let rawBody: unknown
+    try {
+      rawBody = await req.json()
+    } catch {
+      return NextResponse.json({ error: 'Invalid JSON in request body' }, { status: 400 })
     }
 
-    // Run all category searches in parallel
+    const validation = validateVendorSearch(rawBody)
+    if (!validation.valid) {
+      return NextResponse.json({ error: validation.error }, { status: 400 })
+    }
+
+    const { lat, lng, categories, radiusMeters } = validation.data
+
+    // Run all category searches in parallel (max 15 concurrent)
     const results = await Promise.allSettled(
-      categories.map((cat: string) => {
+      categories.slice(0, 15).map((cat: string) => {
         const query = CATEGORY_QUERIES[cat] ?? cat
         return searchCategory(cat, query, lat, lng, radiusMeters, apiKey)
           .then((vendors) => ({ category: cat, vendors }))

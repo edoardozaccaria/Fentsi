@@ -7,6 +7,8 @@
 
 import { NextRequest, NextResponse } from 'next/server'
 import { getStripe } from '@/lib/stripe'
+import { validateBookingRequest } from '@/lib/validations'
+import { checkRateLimit, getClientIp } from '@/lib/rate-limit'
 
 export const dynamic = 'force-dynamic'
 
@@ -14,19 +16,38 @@ const COORDINATION_FEE_CENTS = 9900 // €99.00
 
 export async function POST(req: NextRequest) {
   try {
-    const { vendors, eventTitle, email, name, message } = await req.json()
-
-    if (!email) {
-      return NextResponse.json({ error: 'Email is required' }, { status: 400 })
+    // Rate limit: 5 booking attempts per hour per IP
+    const ip = getClientIp(req)
+    const rateCheck = checkRateLimit(`booking:${ip}`, { maxRequests: 5, windowSeconds: 3600 })
+    if (!rateCheck.allowed) {
+      return NextResponse.json({ error: 'Too many attempts. Please wait.' }, { status: 429 })
     }
+
+    if (!process.env.STRIPE_SECRET_KEY) {
+      return NextResponse.json({ error: 'Payment system not configured' }, { status: 503 })
+    }
+
+    // Parse and validate input
+    let rawBody: unknown
+    try {
+      rawBody = await req.json()
+    } catch {
+      return NextResponse.json({ error: 'Invalid JSON in request body' }, { status: 400 })
+    }
+
+    const validation = validateBookingRequest(rawBody)
+    if (!validation.valid) {
+      return NextResponse.json({ error: validation.error }, { status: 400 })
+    }
+
+    const { vendors, eventTitle, email, name, message } = validation.data
 
     const appUrl =
       process.env.NEXT_PUBLIC_APP_URL ??
       process.env.NEXTAUTH_URL ??
       `https://${req.headers.get('host')}`
 
-    // Build a readable description of the selected vendors
-    const vendorList = (vendors as { name: string; category: string }[])
+    const vendorList = vendors
       .map((v) => `${v.category}: ${v.name}`)
       .join(', ')
 
@@ -49,12 +70,12 @@ export async function POST(req: NextRequest) {
         },
       ],
       metadata: {
-        eventTitle: (eventTitle as string)?.slice(0, 500) ?? '',
-        customerName: (name as string)?.slice(0, 200) ?? '',
+        eventTitle: eventTitle.slice(0, 500),
+        customerName: name.slice(0, 200),
         customerEmail: email,
-        vendorCount: String(vendors?.length ?? 0),
+        vendorCount: String(vendors.length),
         vendorList: vendorList.slice(0, 500),
-        message: (message as string)?.slice(0, 500) ?? '',
+        message: message.slice(0, 500),
       },
       success_url: `${appUrl}/dashboard?booking=success`,
       cancel_url:  `${appUrl}/dashboard?booking=canceled`,
@@ -63,6 +84,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ url: session.url })
   } catch (error) {
     console.error('[checkout/booking] Stripe error:', error)
-    return NextResponse.json({ error: 'Checkout failed' }, { status: 500 })
+    return NextResponse.json({ error: 'Checkout failed. Please try again.' }, { status: 500 })
   }
 }

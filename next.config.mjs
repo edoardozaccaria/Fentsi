@@ -2,7 +2,6 @@
 const nextConfig = {
   images: {
     remotePatterns: [
-      { protocol: 'https', hostname: 'images.unsplash.com' },
       { protocol: 'https', hostname: '*.supabase.co' },
       // Foursquare Places photos CDN
       { protocol: 'https', hostname: 'fastly.4sqi.net' },
@@ -10,12 +9,11 @@ const nextConfig = {
     ],
   },
   experimental: {
-    // External packages that should not be bundled in the server bundle
     serverComponentsExternalPackages: ['@anthropic-ai/sdk'],
   },
-  // Skip ESLint and TypeScript checks during build
-  eslint: { ignoreDuringBuilds: true },
-  typescript: { ignoreBuildErrors: true },
+  // Re-enabled: catch errors at build time
+  eslint: { ignoreDuringBuilds: false },
+  typescript: { ignoreBuildErrors: false },
 }
 
 export default nextConfig
