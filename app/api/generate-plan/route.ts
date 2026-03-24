@@ -13,8 +13,14 @@ import { NextRequest, NextResponse } from 'next/server'
 import { generateEventPlan, getMockPlan } from '@/lib/ai'
 import { createServerSupabase } from '@/lib/supabase'
 import { OnboardingData, VendorSuggestion } from '@/types/event'
+import { rateLimit, getClientIp } from '@/lib/rate-limit'
+import { OnboardingDataSchema } from '@/lib/validation'
+import { ZodError } from 'zod'
 
 export const dynamic = 'force-dynamic'
+
+// Rate limit: 5 plan generations per IP per 10 minutes
+const RATE_LIMIT = { limit: 5, windowSeconds: 600 }
 
 // ── Categories to search based on selected services ───────────────────────────
 const SERVICE_TO_CATEGORY: Record<string, string> = {
@@ -40,7 +46,7 @@ async function fetchRealVendors(
 
   // Build category list: always include venue + selected services
   const categories = Array.from(
-    new Set(['venue', ...data.services.map((s) => SERVICE_TO_CATEGORY[s]).filter(Boolean)])
+    new Set(['venue', ...data.services.map((s: string) => SERVICE_TO_CATEGORY[s]).filter(Boolean)])
   )
 
   try {
@@ -69,13 +75,39 @@ async function fetchRealVendors(
 
 // ── Route handler ─────────────────────────────────────────────────────────────
 export async function POST(req: NextRequest) {
-  try {
-    const data: OnboardingData = await req.json()
+  // ── Rate limiting ────────────────────────────────────────────────────────
+  const ip = getClientIp(req.headers)
+  const rl = rateLimit(`generate-plan:${ip}`, RATE_LIMIT)
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: 'Too many requests. Please try again later.' },
+      {
+        status: 429,
+        headers: {
+          'Retry-After': String(Math.ceil((rl.resetAt - Date.now()) / 1000)),
+          'X-RateLimit-Limit': String(RATE_LIMIT.limit),
+          'X-RateLimit-Remaining': '0',
+        },
+      }
+    )
+  }
 
-    // Determine base URL for internal API calls
-    const baseUrl =
-      process.env.NEXTAUTH_URL ??
-      (req.headers.get('origin') || `https://${req.headers.get('host')}`)
+  try {
+    // ── Input validation (prevents prompt injection + malformed data) ───────
+    const raw = await req.json()
+    const parseResult = OnboardingDataSchema.safeParse(raw)
+    if (!parseResult.success) {
+      const errors = parseResult.error.flatten().fieldErrors
+      return NextResponse.json({ error: 'Invalid input', details: errors }, { status: 400 })
+    }
+    const data = parseResult.data
+
+    // Use env var only — never trust Host/Origin headers (SSRF protection)
+    const baseUrl = process.env.NEXT_PUBLIC_APP_URL || process.env.NEXTAUTH_URL
+    if (!baseUrl) {
+      console.error('[generate-plan] NEXT_PUBLIC_APP_URL not configured')
+      return NextResponse.json({ error: 'Server misconfigured' }, { status: 500 })
+    }
 
     // Step 1: Fetch real local vendors (parallel with AI, but we need them first)
     let realVendors: Record<string, VendorSuggestion[]> = {}
@@ -133,6 +165,9 @@ export async function POST(req: NextRequest) {
       },
     })
   } catch (error) {
+    if (error instanceof ZodError) {
+      return NextResponse.json({ error: 'Invalid input', details: error.flatten().fieldErrors }, { status: 400 })
+    }
     console.error('[generate-plan] Fatal error:', error)
     return NextResponse.json({ error: 'Failed to generate plan' }, { status: 500 })
   }

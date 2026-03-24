@@ -4,7 +4,6 @@ import { useState } from 'react'
 import { motion } from 'framer-motion'
 import { useRouter } from 'next/navigation'
 import { useOnboardingStore } from '@/lib/store'
-import { getMockPlan } from '@/lib/ai'
 import toast from 'react-hot-toast'
 import StepButton from '@/components/ui/StepButton'
 import { User, Mail, Phone, Lock, Sparkles } from 'lucide-react'
@@ -17,12 +16,13 @@ export default function StepContact() {
   const validate = () => {
     const errs: Record<string, string> = {}
     if (!data.contactName.trim()) errs.name = 'Name is required'
-    if (!data.contactEmail.trim() || !data.contactEmail.includes('@'))
+    if (!data.contactEmail.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data.contactEmail.trim()))
       errs.email = 'Please enter a valid email'
     return errs
   }
 
   const handleSubmit = async () => {
+    if (isGenerating) return
     const errs = validate()
     if (Object.keys(errs).length) {
       setErrors(errs)
@@ -46,11 +46,7 @@ export default function StepContact() {
       setEventId(result.eventId)
       router.push(`/dashboard?id=${result.eventId}`)
     } catch {
-      // Fallback to mock plan for development
-      const mockPlan = getMockPlan(data)
-      setPlan(mockPlan)
-      toast.success('Plan created! (demo mode)')
-      router.push('/dashboard')
+      toast.error('Failed to generate plan. Please try again.')
     } finally {
       setGenerating(false)
     }

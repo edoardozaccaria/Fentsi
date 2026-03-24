@@ -80,7 +80,7 @@ ${hasRealVendors
 • For website, use a realistic URL: https://[vendorname-slugified].${data.region?.split(',')[0]?.toLowerCase().replace(/\s+/g, '') || 'example'}.com`}
 • budgetBreakdown must sum to EXACTLY €${data.budget}
 • Allocate budget based on stated priorities: ${data.priorities.slice(0, 3).join(', ')}
-• Budget per guest: ~€${Math.round(data.budget / data.guestsCount)}
+• Budget per guest: ~€${data.guestsCount > 0 ? Math.round(data.budget / data.guestsCount) : 0}
 
 Respond ONLY with valid JSON (no markdown, no code fences, no extra text):
 
@@ -136,16 +136,25 @@ export async function generateEventPlan(
 
   const raw = response.content[0].type === 'text' ? response.content[0].text : '{}'
   const cleaned = raw.replace(/^```json\s*/i, '').replace(/\s*```$/i, '').trim()
-  const parsed = JSON.parse(cleaned)
+
+  let parsed: Record<string, unknown>
+  try {
+    parsed = JSON.parse(cleaned)
+  } catch {
+    console.error('[ai] Invalid JSON from Claude:', cleaned.slice(0, 500))
+    throw new Error('AI returned invalid response. Please try again.')
+  }
 
   // Merge real vendor photo/maps/website data into AI-generated vendor objects
   // Real data from Foursquare is ground-truth — preserve it over AI-hallucinated values
   const allReal = Object.values(realVendors).flat()
-  const enrichedVendors: VendorSuggestion[] = (parsed.vendors ?? []).map((v: VendorSuggestion) => {
+  const enrichedVendors: VendorSuggestion[] = ((parsed.vendors ?? []) as VendorSuggestion[]).map((v: VendorSuggestion) => {
+    // Match by full name containment (not just first word, to avoid "Villa X" matching "Villa Y")
     const match = allReal.find(
       (r) =>
-        r.name.toLowerCase().includes(v.name.toLowerCase().split(' ')[0]) ||
-        v.name.toLowerCase().includes(r.name.toLowerCase().split(' ')[0])
+        r.name.toLowerCase() === v.name.toLowerCase() ||
+        r.name.toLowerCase().includes(v.name.toLowerCase()) ||
+        v.name.toLowerCase().includes(r.name.toLowerCase())
     )
     if (!match) return v
     return {
@@ -221,7 +230,7 @@ export function getMockPlan(data: OnboardingData): EventPlan {
     tips: [
       `With ${data.guestsCount} guests, ensure a wet-weather contingency for any outdoor elements`,
       'Book key vendors 10–12 months ahead for peak-season dates',
-      `Your catering budget of ~€${Math.round(breakdown.catering / data.guestsCount)} per person allows for quality upgrades`,
+      `Your catering budget of ~€${data.guestsCount > 0 ? Math.round(breakdown.catering / data.guestsCount) : 0} per person allows for quality upgrades`,
       'A local day-of coordinator lets you enjoy the event instead of managing logistics',
       'One shared document for all vendor contacts, contracts and dates keeps everything organised',
     ],

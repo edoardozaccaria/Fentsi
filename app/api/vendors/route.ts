@@ -9,8 +9,13 @@
 
 import { NextRequest, NextResponse } from 'next/server'
 import { VendorSuggestion } from '@/types/event'
+import { rateLimit, getClientIp } from '@/lib/rate-limit'
+import { VendorSearchSchema } from '@/lib/validation'
 
 export const dynamic = 'force-dynamic'
+
+// Rate limit: 20 vendor searches per IP per 10 minutes
+const RATE_LIMIT = { limit: 20, windowSeconds: 600 }
 
 // ── Category → Foursquare search query ───────────────────────────────────────
 const CATEGORY_QUERIES: Record<string, string> = {
@@ -109,16 +114,25 @@ async function searchCategory(
 
 // ── Route handler ─────────────────────────────────────────────────────────────
 export async function POST(req: NextRequest) {
+  const ip = getClientIp(req.headers)
+  const rl = rateLimit(`vendors:${ip}`, RATE_LIMIT)
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: 'Too many requests. Please try again later.' },
+      { status: 429, headers: { 'Retry-After': String(Math.ceil((rl.resetAt - Date.now()) / 1000)) } }
+    )
+  }
+
   try {
-    const { lat, lng, categories, radiusMeters = 40000 } = await req.json()
+    const parseResult = VendorSearchSchema.safeParse(await req.json())
+    if (!parseResult.success) {
+      return NextResponse.json({ error: 'Invalid input', details: parseResult.error.flatten().fieldErrors }, { status: 400 })
+    }
+    const { lat, lng, categories, radiusMeters } = parseResult.data
 
     const apiKey = process.env.FOURSQUARE_API_KEY
     if (!apiKey) {
       return NextResponse.json({ error: 'Foursquare API key not configured' }, { status: 503 })
-    }
-
-    if (!lat || !lng || !categories?.length) {
-      return NextResponse.json({ error: 'lat, lng, and categories are required' }, { status: 400 })
     }
 
     // Run all category searches in parallel

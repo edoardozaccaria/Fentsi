@@ -1,10 +1,14 @@
 import Stripe from 'stripe'
 
 // Lazy — not instantiated at module level (would crash Next.js build without env vars)
+let _stripe: Stripe | null = null
+
 export function getStripe() {
-  return new Stripe(process.env.STRIPE_SECRET_KEY!, {
-    apiVersion: '2024-06-20',
-  })
+  if (_stripe) return _stripe
+  const key = process.env.STRIPE_SECRET_KEY
+  if (!key) throw new Error('STRIPE_SECRET_KEY is not configured')
+  _stripe = new Stripe(key, { apiVersion: '2024-06-20' })
+  return _stripe
 }
 
 export const PLANS = {

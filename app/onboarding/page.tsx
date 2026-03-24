@@ -59,14 +59,16 @@ const STEPS = [
 ]
 
 export default function OnboardingPage() {
-  const { step, prevStep, reset } = useOnboardingStore()
+  const { step, data, prevStep, reset } = useOnboardingStore()
   const router = useRouter()
   const StepComponent = STEPS[step]
   const progress = ((step + 1) / STEPS.length) * 100
 
+  // Only reset on first mount if no data has been entered yet
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => {
-    reset()
-  }, [reset])
+    if (!data.eventType) reset()
+  }, [])
 
   return (
     <div className="min-h-screen bg-[#09090F] flex flex-col">
