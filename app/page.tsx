@@ -477,7 +477,7 @@ export default function LandingPage() {
                     <Star key={j} size={13} fill="currentColor" className="text-rose-400" />
                   ))}
                 </div>
-                <p className="text-white/60 text-sm leading-relaxed mb-8 italic">"{test.text}"</p>
+                <p className="text-white/60 text-sm leading-relaxed mb-8 italic">{'"'}{test.text}{'"'}</p>
                 <div className="flex items-center gap-3">
                   <div className="w-9 h-9 rounded-full bg-rose-500/20 flex items-center justify-center text-rose-400 font-bold text-sm flex-shrink-0">
                     {test.name[0]}
