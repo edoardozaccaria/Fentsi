@@ -19,6 +19,7 @@ import {
 } from 'lucide-react'
 import { BudgetBreakdown, VendorSuggestion, EventPlan } from '@/types/event'
 import toast from 'react-hot-toast'
+import VendorSelectionWizard from '@/components/vendors/VendorSelectionWizard'
 
 // ── Map backend plan response → frontend EventPlan type ──────────────────────
 
@@ -626,6 +627,7 @@ function DashboardContent() {
   const [backendPlan, setBackendPlan]            = useState<EventPlan | null>(null)
   const [isLoadingPlan, setIsLoadingPlan]        = useState(false)
   const [loadError, setLoadError]                = useState<string | null>(null)
+  const [wizardDone, setWizardDone]              = useState(false)
 
   const backendPlanId = searchParams.get('planId')
 
@@ -671,6 +673,16 @@ function DashboardContent() {
     })
   }, [])
 
+  // Called when the vendor selection wizard completes
+  const handleWizardComplete = useCallback(
+    (selections: Record<string, VendorSuggestion | null>) => {
+      const chosen = Object.values(selections).filter((v): v is VendorSuggestion => v !== null)
+      setSelectedNames(new Set(chosen.map((v) => v.name)))
+      setWizardDone(true)
+    },
+    []
+  )
+
   // Use backend plan if available, else fall back to store plan
   const plan = backendPlan || storePlan
 
@@ -712,6 +724,11 @@ function DashboardContent() {
         </div>
       </div>
     )
+  }
+
+  // Show vendor wizard on first load (if plan has vendors and wizard not yet completed)
+  if (!wizardDone && plan.vendors.length > 0) {
+    return <VendorSelectionWizard plan={plan} onComplete={handleWizardComplete} />
   }
 
   const selectedVendors = plan.vendors.filter((v) => selectedNames.has(v.name))
