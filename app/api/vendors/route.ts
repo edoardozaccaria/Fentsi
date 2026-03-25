@@ -2,9 +2,10 @@
  * POST /api/vendors
  *
  * Searches Foursquare Places for real vendors near a given lat/lng.
- * Called server-side from /api/generate-plan so the API key stays private.
+ * Queries are context-aware: they consider event style, event type, and budget tier.
+ * Returns up to 7 candidates per category so Claude can RANK and pick the best 3.
  *
- * POST body: { lat, lng, categories, radiusMeters }
+ * POST body: { lat, lng, categories, eventType, style, budget, guestsCount, radiusMeters }
  */
 
 import { NextRequest, NextResponse } from 'next/server'
@@ -14,29 +15,70 @@ import { checkRateLimit, getClientIp } from '@/lib/rate-limit'
 
 export const dynamic = 'force-dynamic'
 
-// ── Category → Foursquare search query ───────────────────────────────────────
-const CATEGORY_QUERIES: Record<string, string> = {
-  venue:           'wedding venue event hall',
-  catering:        'catering banquet service',
-  photography:     'wedding photographer',
-  video:           'wedding videographer',
-  flowers_decor:   'florist wedding flowers',
-  music:           'wedding DJ music entertainment',
-  wedding_cake:    'wedding cake bakery',
-  wedding_planner: 'wedding planner event coordinator',
-  transport:       'wedding car limousine',
-  entertainment:   'entertainment photo booth',
-  lighting:        'event lighting',
+// ── Style → search keyword modifier ──────────────────────────────────────────
+const STYLE_KEYWORDS: Record<string, string> = {
+  luxury:     'luxury exclusive premium',
+  romantic:   'romantic elegant',
+  rustic:     'rustic country barn',
+  boho:       'bohemian outdoor natural',
+  modern:     'modern contemporary',
+  minimalist: 'minimalist elegant',
+  vintage:    'vintage classic traditional',
+  tropical:   'tropical garden outdoor',
+}
+
+// ── Event type → keyword modifier ─────────────────────────────────────────────
+const EVENT_KEYWORDS: Record<string, string> = {
+  wedding:     'wedding',
+  birthday:    'birthday party',
+  anniversary: 'anniversary celebration',
+  corporate:   'corporate event business',
+  christening: 'christening baptism',
+  graduation:  'graduation party',
+  other:       'special event',
+}
+
+// ── Category → base search terms (combined with style + event) ────────────────
+const CATEGORY_BASE: Record<string, string> = {
+  venue:           'venue reception hall',
+  catering:        'catering banquet restaurant',
+  photography:     'photographer studio',
+  video:           'videographer film production',
+  flowers_decor:   'florist flowers decoration',
+  music:           'DJ entertainment music',
+  wedding_cake:    'cake bakery pastry',
+  wedding_planner: 'event planner coordinator',
+  transport:       'limousine car chauffeur',
+  entertainment:   'entertainment photo booth magic',
+  lighting:        'event lighting production',
+}
+
+// ── Budget per guest → Foursquare price tier (1–4) ───────────────────────────
+function budgetToPriceTier(budget: number, guests: number): { min: number; max: number } {
+  const perGuest = budget / Math.max(guests, 1)
+  if (perGuest < 40)  return { min: 1, max: 2 }  // budget events
+  if (perGuest < 80)  return { min: 1, max: 3 }  // mid-range
+  if (perGuest < 150) return { min: 2, max: 4 }  // premium
+  return { min: 3, max: 4 }                       // luxury
+}
+
+// ── Build context-aware search query ─────────────────────────────────────────
+function buildQuery(category: string, eventType: string, style: string): string {
+  const eventKw = EVENT_KEYWORDS[eventType] ?? 'event'
+  const styleKw = STYLE_KEYWORDS[style] ?? ''
+  const baseKw  = CATEGORY_BASE[category] ?? category
+  // e.g. "luxury wedding venue reception hall"
+  return `${styleKw} ${eventKw} ${baseKw}`.replace(/\s+/g, ' ').trim()
 }
 
 // ── Map Foursquare price (1–4) to readable string ────────────────────────────
 function mapPrice(price?: number): string {
   switch (price) {
-    case 1: return '\u20AC'
-    case 2: return '\u20AC\u20AC'
-    case 3: return '\u20AC\u20AC\u20AC'
-    case 4: return '\u20AC\u20AC\u20AC\u20AC'
-    default: return '\u20AC\u20AC'
+    case 1:  return '€'
+    case 2:  return '€€'
+    case 3:  return '€€€'
+    case 4:  return '€€€€'
+    default: return '€€'
   }
 }
 
@@ -52,13 +94,14 @@ async function searchCategory(
   lat: number,
   lng: number,
   radiusMeters: number,
-  apiKey: string
+  apiKey: string,
+  priceTier: { min: number; max: number }
 ): Promise<VendorSuggestion[]> {
   const params = new URLSearchParams({
     query,
     ll: `${lat},${lng}`,
     radius: String(Math.min(radiusMeters, 100000)),
-    limit: '5',
+    limit: '10',  // fetch more so we can filter and give Claude good candidates
     fields: 'fsq_id,name,location,rating,tel,website,categories,photos,description,price',
   })
 
@@ -154,12 +197,21 @@ export async function POST(req: NextRequest) {
     }
 
     const { lat, lng, categories, radiusMeters } = validation.data
+    const body = rawBody as Record<string, unknown>
+    const eventType   = (body.eventType   as string) ?? 'wedding'
+    const style       = (body.style       as string) ?? ''
+    const budget      = Number(body.budget)      || 10000
+    const guestsCount = Number(body.guestsCount) || 50
 
-    // Run all category searches in parallel (max 15 concurrent)
+    const priceTier = budgetToPriceTier(budget, guestsCount)
+    console.log(`[vendors] Event: ${eventType}, Style: ${style}, Budget/guest: €${Math.round(budget / guestsCount)}, Price tier: ${priceTier.min}–${priceTier.max}`)
+
+    // Run all category searches in parallel with context-aware queries
     const results = await Promise.allSettled(
       categories.slice(0, 15).map((cat: string) => {
-        const query = CATEGORY_QUERIES[cat] ?? cat
-        return searchCategory(cat, query, lat, lng, radiusMeters, apiKey)
+        const query = buildQuery(cat, eventType, style)
+        console.log(`[vendors] ${cat} → query: "${query}"`)
+        return searchCategory(cat, query, lat, lng, radiusMeters, apiKey, priceTier)
           .then((vendors) => ({ category: cat, vendors }))
       })
     )
@@ -174,6 +226,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       vendorsByCategory,
       totalFound: Object.values(vendorsByCategory).flat().length,
+      context: { eventType, style, budget, guestsCount, priceTier },
     })
   } catch (err) {
     console.error('Vendors route error:', err)

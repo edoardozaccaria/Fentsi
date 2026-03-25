@@ -33,17 +33,25 @@ function buildPrompt(data: OnboardingData, realVendors: Record<string, VendorSug
     new Set(['venue', ...data.services.filter(Boolean)])
   )
 
+  // Budget per guest helps Claude judge if a vendor's price tier is appropriate
+  const budgetPerGuest = Math.round(data.budget / Math.max(data.guestsCount, 1))
+  const budgetTier =
+    budgetPerGuest < 40  ? 'budget (€ or €€ vendors)'     :
+    budgetPerGuest < 80  ? 'mid-range (€€ or €€€ vendors)' :
+    budgetPerGuest < 150 ? 'premium (€€€ vendors)'          :
+                           'luxury (€€€ or €€€€ vendors)'
+
   const vendorContext = hasRealVendors
     ? Object.entries(realVendors)
         .map(([cat, vendors]) => {
+          // Pass ALL candidates (up to 7) so Claude can rank and choose the best 3
           const list = vendors
-            .slice(0, 3)
             .map(
               (v, i) =>
-                `  ${i + 1}. ${v.name} | ${v.address || 'local area'} | Rating: ${v.rating}/5 | ${v.priceRange} | Website: ${v.website} | Maps: ${v.googleMapsUri || 'n/a'}`
+                `  ${i + 1}. ${v.name} | ${v.address || 'local area'} | Rating: ${v.rating}/5 | Price: ${v.priceRange} | Website: ${v.website} | Maps: ${v.googleMapsUri || 'n/a'}`
             )
             .join('\n')
-          return `[${cat.toUpperCase()}]\n${list}`
+          return `[${cat.toUpperCase()} — ${vendors.length} candidates, pick best 3]\n${list}`
         })
         .join('\n\n')
     : `No real vendor data available — create plausible, named vendors specific to ${data.region || 'the destination'}.`
@@ -70,21 +78,32 @@ Required services: ${data.services.join(', ') || 'standard'}
 REAL LOCAL VENDORS (Foursquare Places data for ${data.region || 'area'}):
 ${vendorContext}
 
-INSTRUCTIONS:
+═══ CLIENT SELECTION CRITERIA ═══
+Use these criteria to RANK and CHOOSE the best 3 vendors per category:
+• Style match: client wants "${data.styles.join(', ')}" — prefer vendors whose name/description signals this aesthetic
+• Budget tier: ${budgetTier} — prefer vendors in this price range; skip vendors clearly outside it
+• Guest count: ${data.guestsCount} guests — prefer venues/caterers that can handle this scale
+• Event type: ${EVENT_TYPE_LABELS[data.eventType || 'other']} — prefer vendors specialised for this event
+• Rating: higher-rated vendors preferred all else equal
+• Top priorities: ${data.priorities.slice(0, 3).join(', ')}
+
+═══ INSTRUCTIONS ═══
 ${hasRealVendors
-  ? `- OUTPUT EXACTLY 3 vendors per category that appears above (${totalVendors} vendors total)
-- Use the REAL vendor names, addresses, ratings, and website URLs exactly as provided
-- For each vendor write a personalised "description" (2 sentences, tied to THIS client's style "${stylesStr}" and event type)
-- For each vendor write a personalised "whyRecommended" (1 sentence, referencing the client's top priorities: ${prioritiesStr})
-- budgetAllocation = the euro amount allocated per vendor from the category's budget slice
-- Copy "website" and "googleMapsUri" fields verbatim from the vendor data above
-- If a category has fewer than 3 real vendors, invent additional plausible named local vendors to reach exactly 3`
-  : `- OUTPUT EXACTLY 3 vendors for EACH of these categories: ${allCategories.join(', ')} (${totalVendors} vendors total)
-- Create realistic, named vendors specific to ${data.region || 'the destination'}
-- Each vendor description and whyRecommended must reference THIS client's style "${stylesStr}" and priorities: ${prioritiesStr}`}
-- budgetBreakdown must sum to EXACTLY EUR ${data.budget}
-- Allocate budget based on stated priorities: ${data.priorities.slice(0, 3).join(', ') || 'balanced'}
-- Budget per guest: ~EUR ${Math.round(data.budget / data.guestsCount)}
+  ? `• For each category above, RANK the candidates using the selection criteria, then OUTPUT EXACTLY the 3 best matches
+• Do NOT include all candidates blindly — actively EXCLUDE vendors that conflict with style or budget
+• Use the REAL vendor names, addresses, ratings, and website URLs exactly as provided — do NOT invent or modify them
+• For each selected vendor write a personalised "description" (2 sentences) explaining WHY this vendor fits this specific event style and type
+• For each selected vendor write a "whyRecommended" (1 sentence) referencing a specific priority: ${data.priorities.slice(0, 2).join(' or ')}
+• budgetAllocation = the euro amount allocated per vendor from the category's budget slice
+• Copy "website" and "googleMapsUri" fields verbatim — never change URLs
+• If a category has fewer than 3 suitable candidates, add plausible named local vendors to reach 3`
+  : `• OUTPUT EXACTLY 3 vendors for EACH of these categories: ${allCategories.join(', ')} (${totalVendors} vendors total)
+• Create realistic, named vendors specific to ${data.region || 'the destination'} that match the "${data.styles.join(', ')}" aesthetic
+• Each description must explain WHY the vendor fits this specific event style, type, and budget tier: ${budgetTier}
+• For website, use a realistic URL: https://[vendorname-slugified].${data.region?.split(',')[0]?.toLowerCase().replace(/\s+/g, '') || 'example'}.com`}
+• budgetBreakdown must sum to EXACTLY €${data.budget}
+• Allocate budget based on stated priorities: ${data.priorities.slice(0, 3).join(', ')}
+• Budget per guest: ~€${Math.round(data.budget / data.guestsCount)}
 
 Respond ONLY with valid JSON (no markdown, no code fences, no extra text):
 
