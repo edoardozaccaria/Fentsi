@@ -7,6 +7,10 @@ interface OnboardingStore {
   plan: EventPlan | null
   isGenerating: boolean
   eventId: string | null
+  /** Backend wizard submission ID (for async polling) */
+  submissionId: string | null
+  /** Backend plan ID (from completed submission) */
+  planId: string | null
 
   setStep: (step: number) => void
   nextStep: () => void
@@ -15,6 +19,8 @@ interface OnboardingStore {
   setPlan: (plan: EventPlan) => void
   setGenerating: (v: boolean) => void
   setEventId: (id: string) => void
+  setSubmissionId: (id: string | null) => void
+  setPlanId: (id: string | null) => void
   reset: () => void
 }
 
@@ -43,6 +49,8 @@ export const useOnboardingStore = create<OnboardingStore>((set) => ({
   plan: null,
   isGenerating: false,
   eventId: null,
+  submissionId: null,
+  planId: null,
 
   setStep: (step) => set({ step }),
   nextStep: () => set((s) => ({ step: Math.min(s.step + 1, 9) })),
@@ -51,5 +59,7 @@ export const useOnboardingStore = create<OnboardingStore>((set) => ({
   setPlan: (plan) => set({ plan }),
   setGenerating: (v) => set({ isGenerating: v }),
   setEventId: (id) => set({ eventId: id }),
-  reset: () => set({ step: 0, data: initialData, plan: null, eventId: null }),
+  setSubmissionId: (id) => set({ submissionId: id }),
+  setPlanId: (id) => set({ planId: id }),
+  reset: () => set({ step: 0, data: initialData, plan: null, eventId: null, submissionId: null, planId: null }),
 }))

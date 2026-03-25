@@ -7,13 +7,126 @@ import { useState, useCallback, useEffect, Suspense } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { useOnboardingStore } from '@/lib/store'
 import { formatCurrency } from '@/lib/utils'
+import { apiFetch } from '@/lib/api-client'
+import { useAuth } from '@/lib/auth-context'
 import {
   Sparkles, ArrowLeft, Download, Share2, Users, MapPin,
   Star, CheckCircle2, TrendingUp, ExternalLink, Phone,
   Globe, Map, BadgeCheck, ArrowRight, Plus, X, ShoppingBag,
   Mail, CreditCard, ChevronRight, Loader2,
 } from 'lucide-react'
-import { BudgetBreakdown, VendorSuggestion } from '@/types/event'
+import { BudgetBreakdown, VendorSuggestion, EventPlan } from '@/types/event'
+import toast from 'react-hot-toast'
+
+// ── Map backend plan response → frontend EventPlan type ──────────────────────
+
+interface BackendPlanResponse {
+  id: string
+  title: string
+  event_type: string
+  event_date: string
+  location_city: string
+  guest_count: number
+  budget_total: string | number
+  ai_summary: string
+  budget_breakdown: BudgetBreakdown | null
+  timeline: { date: string; task: string; priority: 'high' | 'medium' | 'low' }[] | null
+  ai_tips: string[] | null
+  style_notes: string | null
+  status: string
+  generated_at: string
+  created_at: string
+  vendors?: BackendVendor[]
+  wizard_submission?: {
+    venue_preference: string
+    aesthetic_style: string[]
+    top_priorities: string[]
+    services_wanted: string[]
+    extra_notes: string | null
+  }
+}
+
+interface BackendVendor {
+  id: string
+  name: string
+  category: string
+  vendor_type: string
+  address: string | null
+  city: string | null
+  price_range: string | null
+  rating: string | number | null
+  phone: string | null
+  website: string | null
+  instagram: string | null
+  foursquare_url: string | null
+  photo_urls: string[] | null
+  ai_match_score: number | null
+  ai_match_reason: string | null
+  is_selected: boolean
+}
+
+function mapBackendPlan(bp: BackendPlanResponse): EventPlan {
+  const budget = typeof bp.budget_total === 'string' ? parseFloat(bp.budget_total) : bp.budget_total
+
+  const defaultBreakdown: BudgetBreakdown = {
+    catering: 0, photography: 0, video: 0, venue: 0,
+    flowers_decor: 0, music: 0, wedding_cake: 0,
+    attire: 0, transport: 0, other: 0,
+  }
+
+  const vendors: VendorSuggestion[] = (bp.vendors || []).map((v) => ({
+    name: v.name,
+    category: v.category || v.vendor_type,
+    description: v.ai_match_reason || '',
+    priceRange: v.price_range || '',
+    rating: typeof v.rating === 'string' ? parseFloat(v.rating) : (v.rating || 0),
+    tags: [],
+    address: v.address || undefined,
+    phone: v.phone || undefined,
+    website: v.website || undefined,
+    googleMapsUri: v.foursquare_url || undefined,
+    photoUrl: v.photo_urls?.[0] || undefined,
+    reviewCount: undefined,
+    whyRecommended: v.ai_match_reason || undefined,
+    budgetAllocation: undefined,
+  }))
+
+  return {
+    id: bp.id,
+    title: bp.title,
+    summary: bp.ai_summary || '',
+    budgetBreakdown: bp.budget_breakdown || defaultBreakdown,
+    vendors,
+    timeline: bp.timeline || [],
+    tips: bp.ai_tips || [],
+    score: 90,
+    createdAt: bp.created_at,
+    vendorsFromGooglePlaces: true,
+    locationDisplay: bp.location_city,
+  }
+}
+
+async function fetchPlanFromBackend(planId: string): Promise<EventPlan> {
+  const bp = await apiFetch<BackendPlanResponse>(`/plans/${planId}`)
+  return mapBackendPlan(bp)
+}
+
+async function savePlanToBackend(planId: string): Promise<void> {
+  await apiFetch(`/plans/${planId}/save`, { method: 'POST' })
+}
+
+async function exportPlanPdf(planId: string): Promise<void> {
+  const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api/v1'
+  const res = await fetch(`${API_BASE}/plans/${planId}/pdf`, { credentials: 'include' })
+  if (!res.ok) throw new Error('PDF export failed')
+  const blob = await res.blob()
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `fentsi-plan-${planId.slice(0, 8)}.pdf`
+  a.click()
+  URL.revokeObjectURL(url)
+}
 
 const BUDGET_LABELS: Record<keyof BudgetBreakdown, string> = {
   catering:     '🍽️ Catering',
@@ -218,11 +331,13 @@ function BookingModal({
   onClose,
   eventTitle,
   contactEmail,
+  backendPlanId,
 }: {
   vendors: VendorSuggestion[]
   onClose: () => void
   eventTitle: string
   contactEmail: string
+  backendPlanId?: string | null
 }) {
   const [step, setStep]       = useState<'summary' | 'confirm' | 'loading' | 'done'>('summary')
   const [email, setEmail]     = useState(contactEmail)
@@ -234,8 +349,37 @@ function BookingModal({
 
   async function handleSubmit() {
     setStep('loading')
-    if (mode === 'coordination') {
-      // Redirect to Stripe one-time payment for coordination package
+    if (mode === 'coordination' && backendPlanId) {
+      // Call backend coordination endpoint
+      try {
+        await apiFetch(`/plans/${backendPlanId}/coordination`, {
+          method: 'POST',
+          body: { notes: message || undefined },
+        })
+        setStep('done')
+      } catch {
+        // Fallback to Stripe checkout
+        try {
+          const res = await fetch('/api/checkout/booking', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              vendors: vendors.map((v) => ({ name: v.name, category: v.category, website: v.website })),
+              eventTitle,
+              email,
+              name,
+              message,
+            }),
+          })
+          const { url } = await res.json()
+          if (url) window.location.href = url
+          else setStep('summary')
+        } catch {
+          setStep('summary')
+        }
+      }
+    } else if (mode === 'coordination') {
+      // No backend plan — use Stripe checkout
       try {
         const res = await fetch('/api/checkout/booking', {
           method: 'POST',
@@ -255,9 +399,28 @@ function BookingModal({
         setStep('summary')
       }
     } else {
-      // Free enquiry — simulate sending (real implementation would call an API)
-      await new Promise((r) => setTimeout(r, 1500))
-      setStep('done')
+      // Free enquiry — call backend quote endpoints if available
+      if (backendPlanId) {
+        try {
+          // Request quotes for each selected vendor that has a backend vendor ID
+          for (const v of vendors) {
+            // The vendor may have a backend ID in the plan
+            const vendorId = (v as VendorSuggestion & { backendId?: string }).backendId
+            if (vendorId) {
+              await apiFetch(`/plans/${backendPlanId}/vendors/${vendorId}/quote`, {
+                method: 'POST',
+                body: { message: message || `Hi, I would like a quote for ${eventTitle}.` },
+              }).catch(() => {}) // best effort per vendor
+            }
+          }
+          setStep('done')
+        } catch {
+          setStep('done')
+        }
+      } else {
+        await new Promise((r) => setTimeout(r, 1500))
+        setStep('done')
+      }
     }
   }
 
@@ -452,11 +615,43 @@ function BookingModal({
 
 // ── Main dashboard (inner — uses useSearchParams, must be inside Suspense) ────
 function DashboardContent() {
-  const { plan, data } = useOnboardingStore()
+  const { plan: storePlan, data, setPlan: setStorePlan } = useOnboardingStore()
+  const { isAuthenticated } = useAuth()
   const searchParams = useSearchParams()
   const [selectedNames, setSelectedNames]       = useState<Set<string>>(new Set())
   const [bookingModalOpen, setBookingModalOpen]  = useState(false)
   const [successToast, setSuccessToast]          = useState(false)
+  const [backendPlan, setBackendPlan]            = useState<EventPlan | null>(null)
+  const [isLoadingPlan, setIsLoadingPlan]        = useState(false)
+  const [loadError, setLoadError]                = useState<string | null>(null)
+
+  const backendPlanId = searchParams.get('planId')
+
+  // Fetch plan from backend if planId is in the URL
+  useEffect(() => {
+    if (!backendPlanId) return
+    let cancelled = false
+
+    async function load() {
+      setIsLoadingPlan(true)
+      setLoadError(null)
+      try {
+        const fetched = await fetchPlanFromBackend(backendPlanId!)
+        if (!cancelled) {
+          setBackendPlan(fetched)
+          setStorePlan(fetched) // also hydrate the store
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setLoadError(err instanceof Error ? err.message : 'Failed to load plan')
+        }
+      } finally {
+        if (!cancelled) setIsLoadingPlan(false)
+      }
+    }
+    load()
+    return () => { cancelled = true }
+  }, [backendPlanId, setStorePlan])
 
   useEffect(() => {
     if (searchParams.get('booking') === 'success') {
@@ -473,6 +668,34 @@ function DashboardContent() {
       return next
     })
   }, [])
+
+  // Use backend plan if available, else fall back to store plan
+  const plan = backendPlan || storePlan
+
+  if (isLoadingPlan) {
+    return (
+      <div className="min-h-screen bg-[#09090F] flex items-center justify-center">
+        <div className="text-center space-y-4">
+          <Loader2 size={32} className="text-rose-400 animate-spin mx-auto" />
+          <p className="text-white/50">Loading your plan...</p>
+        </div>
+      </div>
+    )
+  }
+
+  if (loadError) {
+    return (
+      <div className="min-h-screen bg-[#09090F] flex items-center justify-center">
+        <div className="text-center space-y-4">
+          <p className="text-red-400">{loadError}</p>
+          <Link href="/onboarding"
+            className="px-6 py-3 rounded-full bg-gradient-to-r from-rose-500 to-orange-400 text-white font-medium">
+            Create a new plan
+          </Link>
+        </div>
+      </div>
+    )
+  }
 
   if (!plan) {
     return (
@@ -525,7 +748,14 @@ function DashboardContent() {
           <button className="flex items-center gap-1.5 px-3 py-2 rounded-xl glass text-white/60 hover:text-white text-xs transition-colors">
             <Share2 size={13} /> Share
           </button>
-          <button className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-gradient-to-r from-rose-500 to-orange-400 text-white text-xs font-medium">
+          <button
+            onClick={() => {
+              if (backendPlanId) {
+                exportPlanPdf(backendPlanId).catch(() => toast?.('PDF export failed'))
+              }
+            }}
+            className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-gradient-to-r from-rose-500 to-orange-400 text-white text-xs font-medium"
+          >
             <Download size={13} /> Export PDF
           </button>
         </div>
@@ -800,6 +1030,7 @@ function DashboardContent() {
             onClose={() => setBookingModalOpen(false)}
             eventTitle={plan.title}
             contactEmail={data.contactEmail ?? ''}
+            backendPlanId={backendPlanId}
           />
         )}
       </AnimatePresence>
