@@ -36,7 +36,7 @@ const SERVICE_TO_CATEGORY: Record<string, string> = {
 
 // ── Fetch real vendors from Foursquare via our /api/vendors route ───────────
 async function fetchRealVendors(
-  data: { locationLat: number | null; locationLng: number | null; services: string[]; eventType?: string; styles?: string[]; budget?: number; guestsCount?: number },
+  data: { locationLat: number | null; locationLng: number | null; services: string[]; eventType?: string | null; styles?: string[]; budget?: number; guestsCount?: number },
   baseUrl: string
 ): Promise<Record<string, VendorSuggestion[]>> {
   if (!data.locationLat || !data.locationLng) return {}
@@ -58,7 +58,7 @@ async function fetchRealVendors(
         lng:         data.locationLng,
         categories,
         eventType:   data.eventType,
-        style:       data.styles[0] ?? '',      // primary style drives search keywords
+        style:       data.styles?.[0] ?? '',      // primary style drives search keywords
         budget:      data.budget,
         guestsCount: data.guestsCount,
         radiusMeters: 40000,
