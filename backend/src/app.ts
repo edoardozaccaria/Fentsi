@@ -14,6 +14,7 @@ import quotesRoutes from './routes/quotes.routes';
 import coordinationRoutes from './routes/coordination.routes';
 import adminRoutes from './routes/admin.routes';
 import usersRoutes from './routes/users.routes';
+import internalRoutes from './routes/internal.routes';
 
 // ─── Create Application ──────────────────────────────────────────────────────
 
@@ -78,6 +79,7 @@ export function buildApp() {
   app.register(coordinationRoutes, { prefix: '/api/v1' });
   app.register(adminRoutes, { prefix: '/api/v1' });
   app.register(usersRoutes, { prefix: '/api/v1' });
+  app.register(internalRoutes, { prefix: '/api/v1' });
 
   // ── 404 Catch-all ──────────────────────────────────────────────────────────
 

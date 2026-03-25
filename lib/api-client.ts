@@ -6,23 +6,16 @@
 const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api/v1'
 
-// ── Token storage (client-side only) ─────────────────────────────────────────
+// ── Token storage (in-memory only — never persisted to localStorage/sessionStorage)
+// On page reload the token is gone; auth-context re-hydrates via the httpOnly refresh cookie.
 let accessToken: string | null = null
 
 export function getAccessToken(): string | null {
-  if (accessToken) return accessToken
-  if (typeof window !== 'undefined') {
-    accessToken = localStorage.getItem('fentsi_access_token')
-  }
   return accessToken
 }
 
 export function setAccessToken(token: string | null) {
   accessToken = token
-  if (typeof window !== 'undefined') {
-    if (token) localStorage.setItem('fentsi_access_token', token)
-    else localStorage.removeItem('fentsi_access_token')
-  }
 }
 
 // ── Session ID for anonymous wizard usage ────────────────────────────────────

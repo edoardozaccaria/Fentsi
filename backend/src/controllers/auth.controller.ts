@@ -34,6 +34,10 @@ interface VerifyEmailBody {
 const REFRESH_TOKEN_COOKIE = 'fentsi_refresh';
 const REFRESH_TOKEN_MAX_AGE = 30 * 24 * 60 * 60; // 30 days in seconds
 
+// Non-sensitive session flag — readable by Next.js middleware for route protection.
+// It carries no token data; the httpOnly refresh cookie is the secure credential.
+const SESSION_FLAG_COOKIE = 'fentsi_session';
+
 function setRefreshCookie(reply: FastifyReply, token: string) {
   reply.setCookie(REFRESH_TOKEN_COOKIE, token, {
     httpOnly: true,
@@ -51,6 +55,20 @@ function clearRefreshCookie(reply: FastifyReply) {
     sameSite: 'strict',
     path: '/api/auth',
   });
+}
+
+function setSessionFlag(reply: FastifyReply) {
+  reply.setCookie(SESSION_FLAG_COOKIE, '1', {
+    httpOnly: false, // must be readable in Next.js edge middleware
+    secure: env.NODE_ENV === 'production',
+    sameSite: 'strict',
+    path: '/',
+    maxAge: REFRESH_TOKEN_MAX_AGE,
+  });
+}
+
+function clearSessionFlag(reply: FastifyReply) {
+  reply.clearCookie(SESSION_FLAG_COOKIE, { path: '/' });
 }
 
 function getClientIp(request: FastifyRequest): string {
@@ -101,6 +119,7 @@ export async function login(
     const result = await authService.login(email, password, ip, userAgent);
 
     setRefreshCookie(reply, result.refreshToken);
+    setSessionFlag(reply);
 
     return reply.send({
       accessToken: result.accessToken,
@@ -123,6 +142,7 @@ export async function logout(
     }
 
     clearRefreshCookie(reply);
+    clearSessionFlag(reply);
 
     return reply.send({ message: 'Logged out successfully' });
   } catch (err) {
@@ -147,6 +167,7 @@ export async function refresh(
     const result = await authService.refreshTokens(refreshToken, ip, userAgent);
 
     setRefreshCookie(reply, result.refreshToken);
+    setSessionFlag(reply);
 
     return reply.send({ accessToken: result.accessToken });
   } catch (err) {

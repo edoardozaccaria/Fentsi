@@ -55,6 +55,11 @@ const envSchema = z.object({
     .string()
     .url("CLOUDFLARE_R2_PUBLIC_URL must be a valid URL"),
 
+  // ─── Internal Security ───────────────────────
+  INTERNAL_SECRET: z
+    .string()
+    .min(32, "INTERNAL_SECRET must be at least 32 characters"),
+
   // ─── Application ────────────────────────────
   FRONTEND_URL: z
     .string()
