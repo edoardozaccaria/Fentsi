@@ -7,6 +7,7 @@ import { errorHandler } from './middleware/errorHandler';
 import { generalLimiter } from './middleware/rateLimiter';
 
 // Route imports
+import authRoutes from './routes/auth.routes';
 import wizardRoutes from './routes/wizard.routes';
 import plansRoutes from './routes/plans.routes';
 import quotesRoutes from './routes/quotes.routes';
@@ -70,6 +71,7 @@ export function buildApp() {
 
   // ── API Routes (v1) ───────────────────────────────────────────────────────
 
+  app.register(authRoutes, { prefix: '/api/v1' });
   app.register(wizardRoutes, { prefix: '/api/v1' });
   app.register(plansRoutes, { prefix: '/api/v1' });
   app.register(quotesRoutes, { prefix: '/api/v1' });

@@ -7,12 +7,12 @@ const FROM_EMAIL = 'Fentsi <noreply@fentsi.com>';
 
 // ─── Verification Email ────────────────────────────────────────────────────────
 
-export async function sendVerificationEmail(
-  email: string,
-  token: string,
-  name: string,
-) {
-  const verifyUrl = `${env.FRONTEND_URL}/verify-email?token=${token}`;
+export async function sendVerificationEmail(params: {
+  to: string;
+  fullName: string;
+  verificationUrl: string;
+}) {
+  const { to: email, fullName: name, verificationUrl: verifyUrl } = params;
 
   await resend.emails.send({
     from: FROM_EMAIL,
@@ -62,12 +62,12 @@ export async function sendVerificationEmail(
 
 // ─── Password Reset Email ──────────────────────────────────────────────────────
 
-export async function sendPasswordResetEmail(
-  email: string,
-  token: string,
-  name: string,
-) {
-  const resetUrl = `${env.FRONTEND_URL}/reset-password?token=${token}`;
+export async function sendPasswordResetEmail(params: {
+  to: string;
+  fullName: string;
+  resetUrl: string;
+}) {
+  const { to: email, fullName: name, resetUrl } = params;
 
   await resend.emails.send({
     from: FROM_EMAIL,
@@ -128,13 +128,28 @@ export interface QuoteDetails {
   message: string;
 }
 
-export async function sendQuoteRequestEmail(
-  vendorEmail: string,
-  details: QuoteDetails,
-) {
+export async function sendQuoteRequestEmail(params: {
+  to: string;
+  vendorName: string;
+  planTitle: string;
+  userName: string;
+  userMessage: string;
+  eventDate: string;
+  guestCount: number;
+}) {
+  const details: QuoteDetails = {
+    vendorName: params.vendorName,
+    clientName: params.userName,
+    clientEmail: params.to,
+    eventType: 'Event',
+    eventDate: params.eventDate,
+    guestCount: params.guestCount,
+    locationCity: '',
+    message: params.userMessage,
+  };
   await resend.emails.send({
     from: FROM_EMAIL,
-    to: vendorEmail,
+    to: params.to,
     subject: `New event quote request from ${details.clientName}`,
     html: `
 <!DOCTYPE html>
@@ -202,6 +217,24 @@ export interface OrderDetails {
   locationCity: string;
   packagePrice: string;
   orderId: string;
+}
+
+export async function sendCoordinationEmail(params: {
+  to: string;
+  planTitle: string;
+  orderId: string;
+  userName: string;
+}) {
+  const details: OrderDetails = {
+    clientName: params.userName,
+    eventTitle: params.planTitle,
+    eventDate: '',
+    locationCity: '',
+    packagePrice: '',
+    orderId: params.orderId,
+  };
+  const email = params.to;
+  return sendCoordinationConfirmation(email, details);
 }
 
 export async function sendCoordinationConfirmation(

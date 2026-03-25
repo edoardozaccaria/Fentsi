@@ -1,6 +1,6 @@
 import { Worker, Job } from 'bullmq';
 import { redis } from '../config/redis';
-import prisma from '../config/database';
+import { prisma } from '../config/database';
 import { env } from '../config/env';
 
 interface PlanGenerationPayload {

@@ -1,7 +1,7 @@
 import { FastifyRequest, FastifyReply } from 'fastify';
 import { wizardSchema } from '../validators/wizard.schema';
 import { planGenerationQueue } from '../config/queue';
-import prisma from '../config/database';
+import { prisma } from '../config/database';
 import { AppError } from '../middleware/errorHandler';
 
 // ─── Submit (async via queue) ────────────────────────────────────────────────
@@ -87,81 +87,15 @@ export async function getStatus(
   });
 }
 
-// ─── Submit Sync (SSE streaming) ─────────────────────────────────────────────
+// ─── Submit Sync (not implemented — use async /submit + /status polling) ──────
 
 export async function submitSync(
-  request: FastifyRequest<SubmitBody>,
+  _request: FastifyRequest<SubmitBody>,
   reply: FastifyReply,
 ): Promise<void> {
-  const parsed = wizardSchema.parse(request.body);
-
-  const userId = request.user?.id ?? null;
-  const sessionId =
-    (request.headers['x-session-id'] as string) ??
-    (request.query as Record<string, string>)?.session_id ??
-    null;
-
-  // Create submission record
-  const submission = await prisma.wizardSubmission.create({
-    data: {
-      user_id: userId,
-      session_id: sessionId,
-      event_type: parsed.event_type as any,
-      event_date: parsed.event_date,
-      guest_count: parsed.guest_count,
-      budget_total: parsed.budget_total,
-      location_city: parsed.location_city,
-      venue_preference: parsed.venue_preference as any,
-      aesthetic_style: parsed.aesthetic_style,
-      top_priorities: parsed.top_priorities,
-      services_wanted: parsed.services_wanted,
-      extra_notes: parsed.extra_notes ?? null,
-      status: 'processing',
-    },
+  reply.status(501).send({
+    statusCode: 501,
+    error: 'Not Implemented',
+    message: 'Use POST /wizard/submit and poll GET /wizard/:submissionId/status',
   });
-
-  // Set SSE headers
-  reply.raw.writeHead(200, {
-    'Content-Type': 'text/event-stream',
-    'Cache-Control': 'no-cache',
-    Connection: 'keep-alive',
-    'X-Accel-Buffering': 'no', // Disable nginx buffering
-  });
-
-  const sendEvent = (event: string, data: unknown) => {
-    reply.raw.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
-  };
-
-  try {
-    sendEvent('status', { submission_id: submission.id, status: 'processing' });
-
-    // Lazy-import to stream inline
-    const { generatePlanStreaming } = await import('../services/wizard.service');
-
-    await generatePlanStreaming(submission.id, parsed, (chunk) => {
-      sendEvent('chunk', { text: chunk });
-    });
-
-    // Fetch the completed plan
-    const plan = await prisma.eventPlan.findUnique({
-      where: { wizard_submission_id: submission.id },
-    });
-
-    sendEvent('complete', {
-      submission_id: submission.id,
-      plan_id: plan?.id ?? null,
-      status: 'completed',
-    });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : 'Generation failed';
-
-    await prisma.wizardSubmission.update({
-      where: { id: submission.id },
-      data: { status: 'failed' },
-    });
-
-    sendEvent('error', { message });
-  } finally {
-    reply.raw.end();
-  }
 }

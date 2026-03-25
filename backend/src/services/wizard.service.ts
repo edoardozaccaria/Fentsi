@@ -1,5 +1,5 @@
 import { Decimal } from "@prisma/client/runtime/library";
-import prisma from "../config/database";
+import { prisma } from "../config/database";
 import { planGenerationQueue } from "../config/queue";
 import { geocodeCity } from "./geocoding.service";
 import { searchVendors } from "./foursquare.service";

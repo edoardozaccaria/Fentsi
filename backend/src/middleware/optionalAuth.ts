@@ -3,7 +3,7 @@ import jwt from 'jsonwebtoken';
 import { env } from '../config/env';
 
 interface JwtPayload {
-  id: string;
+  sub: string;
   email: string;
   plan: string;
 }
@@ -25,7 +25,7 @@ export async function optionalAuth(
     const decoded = jwt.verify(token, env.JWT_SECRET) as JwtPayload;
 
     request.user = {
-      id: decoded.id,
+      id: decoded.sub,
       email: decoded.email,
       plan: decoded.plan,
     };
