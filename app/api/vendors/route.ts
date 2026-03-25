@@ -1,9 +1,11 @@
 /**
  * POST /api/vendors
  *
- * Searches Foursquare Places for real vendors near a given lat/lng.
- * Queries are context-aware: they consider event style, event type, and budget tier.
- * Returns up to 7 candidates per category so Claude can RANK and pick the best 3.
+ * Searches for real vendors near a given lat/lng.
+ * Primary: Google Places API (New) — if GOOGLE_PLACES_API_KEY is set
+ * Fallback: Foursquare Places API — if FOURSQUARE_API_KEY is set
+ *
+ * Returns exactly 3 candidates per category (already ranked by relevance).
  *
  * POST body: { lat, lng, categories, eventType, style, budget, guestsCount, radiusMeters }
  */
@@ -27,7 +29,6 @@ const STYLE_KEYWORDS: Record<string, string> = {
   tropical:   'tropical garden outdoor',
 }
 
-// ── Event type → keyword modifier ─────────────────────────────────────────────
 const EVENT_KEYWORDS: Record<string, string> = {
   wedding:     'wedding',
   birthday:    'birthday party',
@@ -38,7 +39,6 @@ const EVENT_KEYWORDS: Record<string, string> = {
   other:       'special event',
 }
 
-// ── Category → base search terms (combined with style + event) ────────────────
 const CATEGORY_BASE: Record<string, string> = {
   venue:           'venue reception hall',
   catering:        'catering banquet restaurant',
@@ -53,26 +53,27 @@ const CATEGORY_BASE: Record<string, string> = {
   lighting:        'event lighting production',
 }
 
-// ── Budget per guest → Foursquare price tier (1–4) ───────────────────────────
-function budgetToPriceTier(budget: number, guests: number): { min: number; max: number } {
-  const perGuest = budget / Math.max(guests, 1)
-  if (perGuest < 40)  return { min: 1, max: 2 }  // budget events
-  if (perGuest < 80)  return { min: 1, max: 3 }  // mid-range
-  if (perGuest < 150) return { min: 2, max: 4 }  // premium
-  return { min: 3, max: 4 }                       // luxury
-}
-
-// ── Build context-aware search query ─────────────────────────────────────────
 function buildQuery(category: string, eventType: string, style: string): string {
   const eventKw = EVENT_KEYWORDS[eventType] ?? 'event'
   const styleKw = STYLE_KEYWORDS[style] ?? ''
   const baseKw  = CATEGORY_BASE[category] ?? category
-  // e.g. "luxury wedding venue reception hall"
   return `${styleKw} ${eventKw} ${baseKw}`.replace(/\s+/g, ' ').trim()
 }
 
-// ── Map Foursquare price (1–4) to readable string ────────────────────────────
-function mapPrice(price?: number): string {
+// ── Google Places price level → readable string ───────────────────────────────
+function mapGooglePrice(level?: string): string {
+  switch (level) {
+    case 'PRICE_LEVEL_FREE':          return '€'
+    case 'PRICE_LEVEL_INEXPENSIVE':   return '€'
+    case 'PRICE_LEVEL_MODERATE':      return '€€'
+    case 'PRICE_LEVEL_EXPENSIVE':     return '€€€'
+    case 'PRICE_LEVEL_VERY_EXPENSIVE':return '€€€€'
+    default:                          return '€€'
+  }
+}
+
+// ── Foursquare price → readable string ────────────────────────────────────────
+function mapFoursquarePrice(price?: number): string {
   switch (price) {
     case 1:  return '€'
     case 2:  return '€€'
@@ -82,62 +83,173 @@ function mapPrice(price?: number): string {
   }
 }
 
-// ── Build Foursquare photo URL ────────────────────────────────────────────────
-function buildPhotoUrl(photo: { prefix: string; suffix: string }): string {
+// ── Foursquare photo URL ────────────────────────────────────────────────────────
+function buildFoursquarePhotoUrl(photo: { prefix: string; suffix: string }): string {
   return `${photo.prefix}800x600${photo.suffix}`
 }
 
-// ── Search one category via Foursquare Places API v3 ─────────────────────────
-async function searchCategory(
+// ── Fetch a single Google Places photo URL (server-side, resolves redirect) ───
+async function fetchGooglePhotoUrl(photoName: string, apiKey: string): Promise<string | undefined> {
+  try {
+    const res = await fetch(
+      `https://places.googleapis.com/v1/${photoName}/media?maxWidthPx=800&skipHttpRedirect=true`,
+      { headers: { 'X-Goog-Api-Key': apiKey } }
+    )
+    if (!res.ok) return undefined
+    const data = await res.json() as { photoUri?: string }
+    return data.photoUri
+  } catch {
+    return undefined
+  }
+}
+
+// ── Search one category via Google Places API (New) ───────────────────────────
+async function searchCategoryGoogle(
   category: string,
   query: string,
   lat: number,
   lng: number,
   radiusMeters: number,
   apiKey: string,
-  priceTier: { min: number; max: number }
+): Promise<VendorSuggestion[]> {
+  const fieldMask = [
+    'places.id',
+    'places.displayName',
+    'places.formattedAddress',
+    'places.rating',
+    'places.userRatingCount',
+    'places.websiteUri',
+    'places.internationalPhoneNumber',
+    'places.priceLevel',
+    'places.photos',
+    'places.googleMapsUri',
+    'places.editorialSummary',
+  ].join(',')
+
+  const body = {
+    textQuery: query,
+    locationBias: {
+      circle: {
+        center: { latitude: lat, longitude: lng },
+        radius: Math.min(radiusMeters, 50000),
+      },
+    },
+    maxResultCount: 3,
+    languageCode: 'it',
+  }
+
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), 10000)
+
+  try {
+    const res = await fetch('https://places.googleapis.com/v1/places:searchText', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Goog-Api-Key': apiKey,
+        'X-Goog-FieldMask': fieldMask,
+      },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    })
+
+    if (!res.ok) {
+      console.error(`[vendors] Google Places error for ${category}:`, res.status, await res.text())
+      return []
+    }
+
+    const json = await res.json() as { places?: Record<string, unknown>[] }
+    const places = json.places ?? []
+
+    const vendors = await Promise.all(
+      places.map(async (p) => {
+        const photos = p.photos as { name: string }[] | undefined
+        const displayName = p.displayName as { text: string } | undefined
+        const editorialSummary = p.editorialSummary as { text: string } | undefined
+
+        let photoUrl: string | undefined
+        if (photos?.[0]?.name) {
+          photoUrl = await fetchGooglePhotoUrl(photos[0].name, apiKey)
+        }
+
+        const vendorName = displayName?.text ?? 'Unknown'
+        const website = (p.websiteUri as string | undefined) ??
+          `https://www.google.com/search?q=${encodeURIComponent(vendorName)}`
+
+        return {
+          name:          vendorName,
+          category:      category.charAt(0).toUpperCase() + category.slice(1).replace('_', ' '),
+          description:   editorialSummary?.text ?? `${CATEGORY_BASE[category] ?? category}`,
+          priceRange:    mapGooglePrice(p.priceLevel as string | undefined),
+          rating:        typeof p.rating === 'number' ? Math.round(p.rating * 10) / 10 : 4.5,
+          reviewCount:   typeof p.userRatingCount === 'number' ? p.userRatingCount : 0,
+          tags:          [category, 'verified', 'local'],
+          googlePlaceId: p.id as string | undefined,
+          address:       p.formattedAddress as string | undefined,
+          phone:         p.internationalPhoneNumber as string | undefined,
+          website,
+          googleMapsUri: p.googleMapsUri as string | undefined,
+          photoUrl,
+        } as VendorSuggestion
+      })
+    )
+
+    return vendors
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      console.error(`[vendors] Google Places timeout for ${category}`)
+    } else {
+      console.error(`[vendors] Google Places error for ${category}:`, err)
+    }
+    return []
+  } finally {
+    clearTimeout(timeout)
+  }
+}
+
+// ── Search one category via Foursquare Places API v3 ─────────────────────────
+async function searchCategoryFoursquare(
+  category: string,
+  query: string,
+  lat: number,
+  lng: number,
+  radiusMeters: number,
+  apiKey: string,
 ): Promise<VendorSuggestion[]> {
   const params = new URLSearchParams({
     query,
     ll: `${lat},${lng}`,
     radius: String(Math.min(radiusMeters, 100000)),
-    limit: '10',  // fetch more so we can filter and give Claude good candidates
+    limit: '3',
     fields: 'fsq_id,name,location,rating,tel,website,categories,photos,description,price',
   })
 
   const controller = new AbortController()
-  const timeout = setTimeout(() => controller.abort(), 10000) // 10s timeout
+  const timeout = setTimeout(() => controller.abort(), 10000)
 
   try {
     const res = await fetch(`https://api.foursquare.com/v3/places/search?${params}`, {
-      headers: {
-        Authorization: apiKey,
-        Accept: 'application/json',
-      },
+      headers: { Authorization: apiKey, Accept: 'application/json' },
       signal: controller.signal,
     })
 
     if (!res.ok) {
-      console.error(`Foursquare error for ${category}:`, res.status)
+      console.error(`[vendors] Foursquare error for ${category}:`, res.status)
       return []
     }
 
-    const json = await res.json()
+    const json = await res.json() as { results?: Record<string, unknown>[] }
     const results = json.results ?? []
 
-    return results.map((p: Record<string, unknown>) => {
+    return results.map((p) => {
       const location   = p.location as Record<string, unknown> | undefined
       const photos     = p.photos as { prefix: string; suffix: string }[] | undefined
       const cats       = p.categories as { name: string }[] | undefined
-      const rating     = typeof p.rating === 'number' ? p.rating : undefined
       const vendorName = typeof p.name === 'string' ? p.name : 'Unknown'
       const address    = typeof location?.formatted_address === 'string'
         ? location.formatted_address
-        : typeof location?.address === 'string'
-          ? location.address as string
-          : undefined
+        : typeof location?.address === 'string' ? location.address as string : undefined
 
-      // Always provide a working website link
       const rawWebsite = typeof p.website === 'string' ? p.website : undefined
       const website = rawWebsite ||
         `https://www.google.com/search?q=${encodeURIComponent(`${vendorName} ${address ?? query}`)}`
@@ -146,8 +258,8 @@ async function searchCategory(
         name:          vendorName,
         category:      category.charAt(0).toUpperCase() + category.slice(1).replace('_', ' '),
         description:   typeof p.description === 'string' ? p.description : `${cats?.[0]?.name ?? category} service`,
-        priceRange:    mapPrice(typeof p.price === 'number' ? p.price : undefined),
-        rating:        rating ? Math.round((rating / 2) * 10) / 10 : 4.5,
+        priceRange:    mapFoursquarePrice(typeof p.price === 'number' ? p.price : undefined),
+        rating:        typeof p.rating === 'number' ? Math.round((p.rating / 2) * 10) / 10 : 4.5,
         reviewCount:   0,
         tags:          [category, 'verified', 'local'],
         googlePlaceId: typeof p.fsq_id === 'string' ? p.fsq_id : undefined,
@@ -155,12 +267,12 @@ async function searchCategory(
         phone:         typeof p.tel === 'string' ? p.tel : undefined,
         website,
         googleMapsUri: typeof p.fsq_id === 'string' ? `https://foursquare.com/v/${p.fsq_id}` : undefined,
-        photoUrl:      photos?.[0] ? buildPhotoUrl(photos[0]) : undefined,
+        photoUrl:      photos?.[0] ? buildFoursquarePhotoUrl(photos[0]) : undefined,
       } as VendorSuggestion
     })
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') {
-      console.error(`Foursquare timeout for ${category}`)
+      console.error(`[vendors] Foursquare timeout for ${category}`)
     }
     return []
   } finally {
@@ -171,19 +283,19 @@ async function searchCategory(
 // ── Route handler ─────────────────────────────────────────────────────────────
 export async function POST(req: NextRequest) {
   try {
-    // Rate limit: 20 vendor searches per minute per IP
     const ip = getClientIp(req)
     const rateCheck = checkRateLimit(`vendors:${ip}`, { maxRequests: 20, windowSeconds: 60 })
     if (!rateCheck.allowed) {
       return NextResponse.json({ error: 'Rate limit exceeded' }, { status: 429 })
     }
 
-    const apiKey = process.env.FOURSQUARE_API_KEY
-    if (!apiKey) {
-      return NextResponse.json({ error: 'Foursquare API key not configured' }, { status: 503 })
+    const googleApiKey     = process.env.GOOGLE_PLACES_API_KEY
+    const foursquareApiKey = process.env.FOURSQUARE_API_KEY
+
+    if (!googleApiKey && !foursquareApiKey) {
+      return NextResponse.json({ error: 'No vendor API key configured' }, { status: 503 })
     }
 
-    // Parse and validate input
     let rawBody: unknown
     try {
       rawBody = await req.json()
@@ -203,16 +315,19 @@ export async function POST(req: NextRequest) {
     const budget      = Number(body.budget)      || 10000
     const guestsCount = Number(body.guestsCount) || 50
 
-    const priceTier = budgetToPriceTier(budget, guestsCount)
-    console.log(`[vendors] Event: ${eventType}, Style: ${style}, Budget/guest: €${Math.round(budget / guestsCount)}, Price tier: ${priceTier.min}–${priceTier.max}`)
+    const useGoogle = !!googleApiKey
+    console.log(`[vendors] Using ${useGoogle ? 'Google Places' : 'Foursquare'} | Event: ${eventType}, Style: ${style}`)
 
-    // Run all category searches in parallel with context-aware queries
     const results = await Promise.allSettled(
       categories.slice(0, 15).map((cat: string) => {
         const query = buildQuery(cat, eventType, style)
-        console.log(`[vendors] ${cat} → query: "${query}"`)
-        return searchCategory(cat, query, lat, lng, radiusMeters, apiKey, priceTier)
-          .then((vendors) => ({ category: cat, vendors }))
+        console.log(`[vendors] ${cat} → "${query}"`)
+
+        const search = useGoogle
+          ? searchCategoryGoogle(cat, query, lat, lng, radiusMeters, googleApiKey!)
+          : searchCategoryFoursquare(cat, query, lat, lng, radiusMeters, foursquareApiKey!)
+
+        return search.then((vendors) => ({ category: cat, vendors }))
       })
     )
 
@@ -226,10 +341,11 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       vendorsByCategory,
       totalFound: Object.values(vendorsByCategory).flat().length,
-      context: { eventType, style, budget, guestsCount, priceTier },
+      source: useGoogle ? 'google_places' : 'foursquare',
+      context: { eventType, style, budget, guestsCount },
     })
   } catch (err) {
-    console.error('Vendors route error:', err)
+    console.error('[vendors] Route error:', err)
     return NextResponse.json({ error: 'Failed to search vendors' }, { status: 500 })
   }
 }
