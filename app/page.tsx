@@ -155,9 +155,10 @@ const T = {
     cardQ: 'Qual è il tuo stile?',
     cardOpts: ['🌿 Rustico & Naturale', '✨ Elegante & Lusso', '🎨 Moderno & Creativo', '🌊 Bohemian & Libero'],
   },
-} as const
+} as const satisfies Record<string, Record<string, unknown>>
 
 type Lang = 'en' | 'it'
+type Translations = (typeof T)['en']
 
 const fadeUp = {
   hidden: { opacity: 0, y: 20 },
@@ -217,7 +218,7 @@ function WizardCard({ t }: { t: typeof T['en'] }) {
 // ── Main page ─────────────────────────────────────────────────────────────────
 export default function LandingPage() {
   const [lang, setLang] = useState<Lang>('en')
-  const t = T[lang]
+  const t = T[lang] as Translations
 
   return (
     <main className="min-h-screen bg-[#09090F] text-white overflow-x-hidden">

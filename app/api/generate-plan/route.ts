@@ -2,17 +2,21 @@
  * POST /api/generate-plan
  *
  * Pipeline:
- * 1. Receive OnboardingData from wizard
- * 2. If lat/lng available → fetch real vendors from Google Places (/api/vendors)
- * 3. Pass real vendors to Claude → generate personalised event plan
- * 4. Save to Supabase (if configured)
- * 5. Return { plan, eventId }
+ * 1. Validate & sanitize OnboardingData from wizard
+ * 2. Rate limit by IP (5 plans per hour)
+ * 3. If lat/lng available → fetch real vendors from Foursquare (/api/vendors)
+ * 4. Pass real vendors to Claude → generate personalised event plan
+ * 5. Save to Supabase (if configured), linking to authenticated user
+ * 6. Return { plan, eventId }
  */
 
 import { NextRequest, NextResponse } from 'next/server'
 import { generateEventPlan, getMockPlan } from '@/lib/ai'
 import { createServerSupabase } from '@/lib/supabase'
-import { OnboardingData, VendorSuggestion } from '@/types/event'
+import { getServerUser } from '@/lib/supabase-server'
+import { VendorSuggestion } from '@/types/event'
+import { validateOnboardingData } from '@/lib/validations'
+import { checkRateLimit, getClientIp } from '@/lib/rate-limit'
 
 export const dynamic = 'force-dynamic'
 
@@ -30,61 +34,97 @@ const SERVICE_TO_CATEGORY: Record<string, string> = {
   lighting:        'lighting',
 }
 
-// ── Fetch real vendors from Google Places via our /api/vendors route ───────────
+// ── Fetch real vendors from Foursquare via our /api/vendors route ───────────
 async function fetchRealVendors(
-  data: OnboardingData,
+  data: { locationLat: number | null; locationLng: number | null; services: string[]; eventType?: string; styles?: string[]; budget?: number; guestsCount?: number },
   baseUrl: string
 ): Promise<Record<string, VendorSuggestion[]>> {
   if (!data.locationLat || !data.locationLng) return {}
   if (!process.env.FOURSQUARE_API_KEY) return {}
 
-  // Build category list: always include venue + selected services
   const categories = Array.from(
     new Set(['venue', ...data.services.map((s) => SERVICE_TO_CATEGORY[s]).filter(Boolean)])
   )
+
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), 15000) // 15s timeout
 
   try {
     const res = await fetch(`${baseUrl}/api/vendors`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        lat: data.locationLat,
-        lng: data.locationLng,
+        lat:         data.locationLat,
+        lng:         data.locationLng,
         categories,
-        eventType: data.eventType,
-        style: data.styles[0],
-        budget: data.budget,
-        radiusMeters: 40000, // 40km radius
+        eventType:   data.eventType,
+        style:       data.styles[0] ?? '',      // primary style drives search keywords
+        budget:      data.budget,
+        guestsCount: data.guestsCount,
+        radiusMeters: 40000,
       }),
+      signal: controller.signal,
     })
 
     if (!res.ok) return {}
     const json = await res.json()
     return json.vendorsByCategory ?? {}
   } catch (err) {
-    console.error('Vendor fetch error:', err)
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      console.error('[generate-plan] Vendor fetch timed out')
+    } else {
+      console.error('[generate-plan] Vendor fetch error:', err)
+    }
     return {}
+  } finally {
+    clearTimeout(timeout)
   }
 }
 
 // ── Route handler ─────────────────────────────────────────────────────────────
 export async function POST(req: NextRequest) {
   try {
-    const data: OnboardingData = await req.json()
+    // Rate limit: 5 plan generations per hour per IP
+    const ip = getClientIp(req)
+    const rateCheck = checkRateLimit(`generate-plan:${ip}`, { maxRequests: 5, windowSeconds: 3600 })
+    if (!rateCheck.allowed) {
+      return NextResponse.json(
+        { error: 'Too many requests. Please wait before generating another plan.' },
+        {
+          status: 429,
+          headers: { 'Retry-After': String(Math.ceil((rateCheck.resetAt - Date.now()) / 1000)) },
+        }
+      )
+    }
+
+    // Parse and validate input
+    let rawBody: unknown
+    try {
+      rawBody = await req.json()
+    } catch {
+      return NextResponse.json({ error: 'Invalid JSON in request body' }, { status: 400 })
+    }
+
+    const validation = validateOnboardingData(rawBody)
+    if (!validation.valid) {
+      return NextResponse.json({ error: validation.error }, { status: 400 })
+    }
+
+    const data = validation.data
 
     // Determine base URL for internal API calls
     const baseUrl =
       process.env.NEXTAUTH_URL ??
       (req.headers.get('origin') || `https://${req.headers.get('host')}`)
 
-    // Step 1: Fetch real local vendors (parallel with AI, but we need them first)
+    // Step 1: Fetch real local vendors
     let realVendors: Record<string, VendorSuggestion[]> = {}
     const hasLocation = !!(data.locationLat && data.locationLng)
 
     if (hasLocation && process.env.FOURSQUARE_API_KEY) {
-      console.log(`[generate-plan] Fetching real vendors near ${data.region} (${data.locationLat}, ${data.locationLng})`)
+      console.log(`[generate-plan] Fetching vendors near ${data.region} (${data.locationLat}, ${data.locationLng})`)
       realVendors = await fetchRealVendors(data, baseUrl)
-      console.log(`[generate-plan] Found real vendors in ${Object.keys(realVendors).length} categories`)
+      console.log(`[generate-plan] Found vendors in ${Object.keys(realVendors).length} categories`)
     }
 
     // Step 2: Generate plan with Claude
@@ -101,25 +141,35 @@ export async function POST(req: NextRequest) {
     if (process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY) {
       try {
         const supabase = createServerSupabase()
+
+        // Try to get current user to link the event
+        let userId: string | null = null
+        try {
+          const user = await getServerUser()
+          userId = user?.id ?? null
+        } catch {
+          // No auth session — event will be anonymous
+        }
+
         const { data: event, error } = await supabase
           .from('events')
           .insert({
-            data,
-            plan,
-            status: 'completed',
-          })
+            user_id: userId,
+            data: data as unknown as Record<string, unknown>,
+            plan: plan as unknown as Record<string, unknown>,
+            status: 'completed' as const,
+          } as never)
           .select('id')
           .single()
 
         if (!error && event) {
-          eventId = event.id
-          console.log(`[generate-plan] Event saved to Supabase: ${eventId}`)
+          eventId = (event as { id: string }).id
+          console.log(`[generate-plan] Event saved: ${eventId} (user: ${userId ?? 'anonymous'})`)
         } else if (error) {
           console.error('[generate-plan] Supabase insert error:', error.message)
         }
       } catch (err) {
         console.error('[generate-plan] Supabase connection error:', err)
-        // Non-fatal — continue without persisting
       }
     }
 
@@ -134,6 +184,6 @@ export async function POST(req: NextRequest) {
     })
   } catch (error) {
     console.error('[generate-plan] Fatal error:', error)
-    return NextResponse.json({ error: 'Failed to generate plan' }, { status: 500 })
+    return NextResponse.json({ error: 'Failed to generate plan. Please try again.' }, { status: 500 })
   }
 }
