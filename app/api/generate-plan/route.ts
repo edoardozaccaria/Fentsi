@@ -34,13 +34,14 @@ const SERVICE_TO_CATEGORY: Record<string, string> = {
   lighting:        'lighting',
 }
 
-// ── Fetch real vendors from Foursquare via our /api/vendors route ───────────
+// ── Fetch real vendors from /api/vendors route (Google Places or Foursquare) ──
 async function fetchRealVendors(
   data: { locationLat: number | null; locationLng: number | null; services: string[]; eventType?: string | null; styles?: string[]; budget?: number; guestsCount?: number },
   baseUrl: string
 ): Promise<Record<string, VendorSuggestion[]>> {
   if (!data.locationLat || !data.locationLng) return {}
-  if (!process.env.FOURSQUARE_API_KEY) return {}
+  const hasVendorApi = !!(process.env.GOOGLE_PLACES_API_KEY || process.env.FOURSQUARE_API_KEY)
+  if (!hasVendorApi) return {}
 
   const categories = Array.from(
     new Set(['venue', ...data.services.map((s) => SERVICE_TO_CATEGORY[s]).filter(Boolean)])
@@ -121,8 +122,10 @@ export async function POST(req: NextRequest) {
     let realVendors: Record<string, VendorSuggestion[]> = {}
     const hasLocation = !!(data.locationLat && data.locationLng)
 
-    if (hasLocation && process.env.FOURSQUARE_API_KEY) {
-      console.log(`[generate-plan] Fetching vendors near ${data.region} (${data.locationLat}, ${data.locationLng})`)
+    const hasVendorApi = !!(process.env.GOOGLE_PLACES_API_KEY || process.env.FOURSQUARE_API_KEY)
+    if (hasLocation && hasVendorApi) {
+      const source = process.env.GOOGLE_PLACES_API_KEY ? 'Google Places' : 'Foursquare'
+      console.log(`[generate-plan] Fetching vendors via ${source} near ${data.region}`)
       realVendors = await fetchRealVendors(data, baseUrl)
       console.log(`[generate-plan] Found vendors in ${Object.keys(realVendors).length} categories`)
     }
