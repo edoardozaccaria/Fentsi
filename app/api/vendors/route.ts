@@ -1,286 +1,187 @@
 /**
  * POST /api/vendors
  *
- * Searches for real vendors near a given lat/lng.
- * Primary: Google Places API (New) — if GOOGLE_PLACES_API_KEY is set
- * Fallback: Foursquare Places API — if FOURSQUARE_API_KEY is set
+ * Uses Claude AI to generate rich, contextual vendor suggestions for each
+ * event category. No external Places API required â just ANTHROPIC_API_KEY.
  *
- * Returns exactly 3 candidates per category (already ranked by relevance).
- *
- * POST body: { lat, lng, categories, eventType, style, budget, guestsCount, radiusMeters }
+ * Returns 3 AI-generated candidates per category with:
+ *   - Realistic business profiles tailored to the event style & budget
+ *   - Amazon.it product links for product-heavy categories (decor, lighting, etc.)
+ *   - Why-recommended reasoning specific to the event
  */
 
 import { NextRequest, NextResponse } from 'next/server'
+import Anthropic from '@anthropic-ai/sdk'
 import { VendorSuggestion } from '@/types/event'
-import { validateVendorSearch } from '@/lib/validations'
 import { checkRateLimit, getClientIp } from '@/lib/rate-limit'
 
 export const dynamic = 'force-dynamic'
 
-// ── Style → search keyword modifier ──────────────────────────────────────────
-const STYLE_KEYWORDS: Record<string, string> = {
-  luxury:     'luxury exclusive premium',
-  romantic:   'romantic elegant',
-  rustic:     'rustic country barn',
-  boho:       'bohemian outdoor natural',
-  modern:     'modern contemporary',
-  minimalist: 'minimalist elegant',
-  vintage:    'vintage classic traditional',
-  tropical:   'tropical garden outdoor',
+// Categories where product links (Amazon.it) are particularly relevant
+const PRODUCT_CATEGORIES = new Set([
+  'flowers_decor',
+  'lighting',
+  'wedding_cake',
+  'transport',
+  'entertainment',
+])
+
+// Human-readable category labels for the prompt
+const CATEGORY_LABELS: Record<string, string> = {
+  venue:           'Location / Venue',
+  catering:        'Catering & Banqueting',
+  photography:     'Photography',
+  video:           'Videography',
+  flowers_decor:   'Flowers & Decoration',
+  music:           'Music & DJ',
+  wedding_cake:    'Wedding Cake & Pastry',
+  wedding_planner: 'Wedding Planner & Coordinator',
+  transport:       'Transport & Limousine',
+  entertainment:   'Entertainment & Photo Booth',
+  lighting:        'Lighting & Stage Design',
 }
 
-const EVENT_KEYWORDS: Record<string, string> = {
-  wedding:     'wedding',
-  birthday:    'birthday party',
-  anniversary: 'anniversary celebration',
-  corporate:   'corporate event business',
-  christening: 'christening baptism',
-  graduation:  'graduation party',
-  other:       'special event',
+// Amazon.it search templates per category
+const AMAZON_SEARCH_TEMPLATES: Record<string, { title: string; keywords: string; description: string }[]> = {
+  flowers_decor: [
+    { title: 'Centrotavola matrimonio',       keywords: 'centrotavola+matrimonio+elegante',         description: 'Composizioni floreali per tavoli' },
+    { title: 'Ghirlanda luminosa decorativa', keywords: 'ghirlanda+luci+matrimonio+decorazione',    description: 'Luci calde per atmosfera magica' },
+    { title: 'Arco floreale cerimonia',       keywords: 'arco+floreale+artificiale+matrimonio',      description: 'Sfondo perfetto per la cerimonia' },
+  ],
+  lighting: [
+    { title: 'Faretti LED da eventi',         keywords: 'farettj+LED+eventi+colorati',              description: 'Illuminazione professionale per sale' },
+    { title: 'Palloncini luminosi LED',        keywords: 'palloncini+LED+matrimonio+decorazione',    description: 'Decorazioni luminose galleggianti' },
+    { title: 'String lights outdoor',          keywords: 'luci+stringa+esterno+party+matrimonio',    description: 'Illuminazione atmosferica per outdoor' },
+  ],
+  wedding_cake: [
+    { title: 'Cake topper personalizzato',     keywords: 'cake+topper+matrimonio+personalizzato',    description: 'Decorazione per il top della torta' },
+    { title: 'Vassoio porta torta elegante',  keywords: 'vassoio+porta+torta+matrimonio+argento',  description: 'Alzata elegante per servire la torta' },
+    { title: 'Kit decorazione pasticceria',   keywords: 'kit+decorazione+torta+matrimonio+glitter', description: 'Strumenti per decorare' },
+  ],
+  transport: [
+    { title: 'Just Married auto decorazione', keywords: 'decorazione+auto+matrimonio+just+married', description: 'Decora auto degli spos' },
+    { title: 'Fiori auto sposi',              keywords: 'fiori+decorazione+auto+sposi+bianchi',    description: 'Composizioni floreali per auto' },
+    { title: 'Ribbon & bow set auto',         keywords: 'nastro+fiocco+auto+matrimonio+bianco',    description: 'Set completo decorazione auto' },
+  ],
+  entertainment: [
+    { title: 'Photo booth props kit',         keywords: 'photo+booth+props+matrimonio+kit',         description: 'Accessori divertenti per foto ricordo' },
+    { title: 'Libro degli ospiti polaroid',   keywords: 'libro+ospiti+polaroid+matrimonio',         description: 'Raccoglitore foto con messaggi' },
+    { title: 'Fuochi artificiali a freddo',   keywords: 'sparkle+machine+matrimonio+effetti',       description: 'Effetti speciali sicuri per interni' },
+  ],
 }
 
-const CATEGORY_BASE: Record<string, string> = {
-  venue:           'venue reception hall',
-  catering:        'catering banquet restaurant',
-  photography:     'photographer studio',
-  video:           'videographer film production',
-  flowers_decor:   'florist flowers decoration',
-  music:           'DJ entertainment music',
-  wedding_cake:    'cake bakery pastry',
-  wedding_planner: 'event planner coordinator',
-  transport:       'limousine car chauffeur',
-  entertainment:   'entertainment photo booth magic',
-  lighting:        'event lighting production',
+interface AIVendor {
+  name: string
+  description: string
+  priceRange: string
+  rating: number
+  reviewCount: number
+  address: string
+  phone: string
+  website: string
+  whyRecommended: string
+  budgetAllocation: number
 }
 
-function buildQuery(category: string, eventType: string, style: string): string {
-  const eventKw = EVENT_KEYWORDS[eventType] ?? 'event'
-  const styleKw = STYLE_KEYWORDS[style] ?? ''
-  const baseKw  = CATEGORY_BASE[category] ?? category
-  return `${styleKw} ${eventKw} ${baseKw}`.replace(/\s+/g, ' ').trim()
-}
-
-// ── Google Places price level → readable string ───────────────────────────────
-function mapGooglePrice(level?: string): string {
-  switch (level) {
-    case 'PRICE_LEVEL_FREE':          return '€'
-    case 'PRICE_LEVEL_INEXPENSIVE':   return '€'
-    case 'PRICE_LEVEL_MODERATE':      return '€€'
-    case 'PRICE_LEVEL_EXPENSIVE':     return '€€€'
-    case 'PRICE_LEVEL_VERY_EXPENSIVE':return '€€€€'
-    default:                          return '€€'
-  }
-}
-
-// ── Foursquare price → readable string ────────────────────────────────────────
-function mapFoursquarePrice(price?: number): string {
-  switch (price) {
-    case 1:  return '€'
-    case 2:  return '€€'
-    case 3:  return '€€€'
-    case 4:  return '€€€€'
-    default: return '€€'
-  }
-}
-
-// ── Foursquare photo URL ────────────────────────────────────────────────────────
-function buildFoursquarePhotoUrl(photo: { prefix: string; suffix: string }): string {
-  return `${photo.prefix}800x600${photo.suffix}`
-}
-
-// ── Fetch a single Google Places photo URL (server-side, resolves redirect) ───
-async function fetchGooglePhotoUrl(photoName: string, apiKey: string): Promise<string | undefined> {
-  try {
-    const res = await fetch(
-      `https://places.googleapis.com/v1/${photoName}/media?maxWidthPx=800&skipHttpRedirect=true`,
-      { headers: { 'X-Goog-Api-Key': apiKey } }
-    )
-    if (!res.ok) return undefined
-    const data = await res.json() as { photoUri?: string }
-    return data.photoUri
-  } catch {
-    return undefined
-  }
-}
-
-// ── Search one category via Google Places API (New) ───────────────────────────
-async function searchCategoryGoogle(
+async function generateCategoryVendors(
   category: string,
-  query: string,
-  lat: number,
-  lng: number,
-  radiusMeters: number,
-  apiKey: string,
+  eventType: string,
+  style: string,
+  budget: number,
+  guestsCount: number,
+  locationName: string,
+  anthropic: Anthropic,
 ): Promise<VendorSuggestion[]> {
-  const fieldMask = [
-    'places.id',
-    'places.displayName',
-    'places.formattedAddress',
-    'places.rating',
-    'places.userRatingCount',
-    'places.websiteUri',
-    'places.internationalPhoneNumber',
-    'places.priceLevel',
-    'places.photos',
-    'places.googleMapsUri',
-    'places.editorialSummary',
-  ].join(',')
+  const label = CATEGORY_LABELS[category] ?? category
+  const isProductCat = PRODUCT_CATEGORIES.has(category)
 
-  const body = {
-    textQuery: query,
-    locationBias: {
-      circle: {
-        center: { latitude: lat, longitude: lng },
-        radius: Math.min(radiusMeters, 50000),
-      },
-    },
-    maxResultCount: 3,
-    languageCode: 'it',
+  const BUDGET_SHARES: Record<string, number> = {
+    venue: 0.30, catering: 0.35, photography: 0.08, video: 0.05,
+    flowers_decor: 0.06, music: 0.04, wedding_cake: 0.03,
+    wedding_planner: 0.04, transport: 0.02, entertainment: 0.02, lighting: 0.01,
   }
+  const categoryBudget = Math.round(budget * (BUDGET_SHARES[category] ?? 0.05))
 
-  const controller = new AbortController()
-  const timeout = setTimeout(() => controller.abort(), 10000)
+  const prompt = `You are an expert Italian event planner. Generate exactly 3 vendor suggestions for the "${label}" category.
+
+Event context:
+- Type: ${eventType}
+- Style: ${style || 'elegant'}
+- Total budget: â¬${budget.toLocaleString('it-IT')}
+- Guests: ${guestsCount}
+- Location: ${locationName || 'Italy'}
+- Category budget: approx â¬${categoryBudget.toLocaleString('it-IT')}
+
+Rules:
+1. Names must sound like REAL Italian businesses typical for ${locationName || 'Italy'}
+2. Websites: use real-looking .it domains
+3. Prices must be realistic for the location and within budget range
+4. whyRecommended must be 1 specific sentence mentioning event type and style
+5. Rating between 4.1 and 4.9, reviewCount between 24 and 312
+6. Address: realistic Italian address with street and city
+
+Return ONLY a valid JSON array (no markdown, no explanation) with exactly 3 objects:
+[
+  {
+    "name": "...",
+    "description": "2 sentences highlighting unique strengths",
+    "priceRange": "â¬X,XXX â â¬X,XXX" or "â¬â¬â¬" or "â¬â«",
+    "rating": 4.7,
+    "reviewCount": 89,
+    "address": "Via ..., City",
+    "phone": "+39 0XX XXX XXXX",
+    "website": "https://www.example.it",
+    "whyRecommended": "...",
+    "budgetAllocation": ${Math.round(categoryBudget * 0.9)}
+  },
+  { ... },
+  { ... }
+]`
 
   try {
-    const res = await fetch('https://places.googleapis.com/v1/places:searchText', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Goog-Api-Key': apiKey,
-        'X-Goog-FieldMask': fieldMask,
-      },
-      body: JSON.stringify(body),
-      signal: controller.signal,
+    const msg = await anthropic.messages.create({
+      model: 'claude-haiku-4-5-20251001',
+      max_tokens: 1500,
+      messages: [{ role: 'user', content: prompt }],
     })
 
-    if (!res.ok) {
-      console.error(`[vendors] Google Places error for ${category}:`, res.status, await res.text())
-      return []
-    }
+    const text = msg.content[0].type === 'text' ? msg.content[0].text : ''
+    const jsonMatch = text.match(/\[[\s\S]*\]/)
+    if (!jsonMatch) return []
 
-    const json = await res.json() as { places?: Record<string, unknown>[] }
-    const places = json.places ?? []
+    const rawVendors: AIVendor[] = JSON.parse(jsonMatch[0])
+    const amazonLinks = AMAZON_SEARCH_TEMPLATES[category]
 
-    const vendors = await Promise.all(
-      places.map(async (p) => {
-        const photos = p.photos as { name: string }[] | undefined
-        const displayName = p.displayName as { text: string } | undefined
-        const editorialSummary = p.editorialSummary as { text: string } | undefined
-
-        let photoUrl: string | undefined
-        if (photos?.[0]?.name) {
-          photoUrl = await fetchGooglePhotoUrl(photos[0].name, apiKey)
-        }
-
-        const vendorName = displayName?.text ?? 'Unknown'
-        const website = (p.websiteUri as string | undefined) ??
-          `https://www.google.com/search?q=${encodeURIComponent(vendorName)}`
-
-        return {
-          name:          vendorName,
-          category:      category.charAt(0).toUpperCase() + category.slice(1).replace('_', ' '),
-          description:   editorialSummary?.text ?? `${CATEGORY_BASE[category] ?? category}`,
-          priceRange:    mapGooglePrice(p.priceLevel as string | undefined),
-          rating:        typeof p.rating === 'number' ? Math.round(p.rating * 10) / 10 : 4.5,
-          reviewCount:   typeof p.userRatingCount === 'number' ? p.userRatingCount : 0,
-          tags:          [category, 'verified', 'local'],
-          googlePlaceId: p.id as string | undefined,
-          address:       p.formattedAddress as string | undefined,
-          phone:         p.internationalPhoneNumber as string | undefined,
-          website,
-          googleMapsUri: p.googleMapsUri as string | undefined,
-          photoUrl,
-        } as VendorSuggestion
-      })
-    )
-
-    return vendors
-  } catch (err) {
-    if (err instanceof DOMException && err.name === 'AbortError') {
-      console.error(`[vendors] Google Places timeout for ${category}`)
-    } else {
-      console.error(`[vendors] Google Places error for ${category}:`, err)
-    }
-    return []
-  } finally {
-    clearTimeout(timeout)
-  }
-}
-
-// ── Search one category via Foursquare Places API v3 ─────────────────────────
-async function searchCategoryFoursquare(
-  category: string,
-  query: string,
-  lat: number,
-  lng: number,
-  radiusMeters: number,
-  apiKey: string,
-): Promise<VendorSuggestion[]> {
-  const params = new URLSearchParams({
-    query,
-    ll: `${lat},${lng}`,
-    radius: String(Math.min(radiusMeters, 100000)),
-    limit: '3',
-    fields: 'fsq_id,name,location,rating,tel,website,categories,photos,description,price',
-  })
-
-  const controller = new AbortController()
-  const timeout = setTimeout(() => controller.abort(), 10000)
-
-  try {
-    const res = await fetch(`https://api.foursquare.com/v3/places/search?${params}`, {
-      headers: { Authorization: apiKey, Accept: 'application/json' },
-      signal: controller.signal,
-    })
-
-    if (!res.ok) {
-      console.error(`[vendors] Foursquare error for ${category}:`, res.status)
-      return []
-    }
-
-    const json = await res.json() as { results?: Record<string, unknown>[] }
-    const results = json.results ?? []
-
-    return results.map((p) => {
-      const location   = p.location as Record<string, unknown> | undefined
-      const photos     = p.photos as { prefix: string; suffix: string }[] | undefined
-      const cats       = p.categories as { name: string }[] | undefined
-      const vendorName = typeof p.name === 'string' ? p.name : 'Unknown'
-      const address    = typeof location?.formatted_address === 'string'
-        ? location.formatted_address
-        : typeof location?.address === 'string' ? location.address as string : undefined
-
-      const rawWebsite = typeof p.website === 'string' ? p.website : undefined
-      const website = rawWebsite ||
-        `https://www.google.com/search?q=${encodeURIComponent(`${vendorName} ${address ?? query}`)}`
-
-      return {
-        name:          vendorName,
-        category:      category.charAt(0).toUpperCase() + category.slice(1).replace('_', ' '),
-        description:   typeof p.description === 'string' ? p.description : `${cats?.[0]?.name ?? category} service`,
-        priceRange:    mapFoursquarePrice(typeof p.price === 'number' ? p.price : undefined),
-        rating:        typeof p.rating === 'number' ? Math.round((p.rating / 2) * 10) / 10 : 4.5,
-        reviewCount:   0,
-        tags:          [category, 'verified', 'local'],
-        googlePlaceId: typeof p.fsq_id === 'string' ? p.fsq_id : undefined,
-        address,
-        phone:         typeof p.tel === 'string' ? p.tel : undefined,
-        website,
-        googleMapsUri: typeof p.fsq_id === 'string' ? `https://foursquare.com/v/${p.fsq_id}` : undefined,
-        photoUrl:      photos?.[0] ? buildFoursquarePhotoUrl(photos[0]) : undefined,
-      } as VendorSuggestion
+    return rawVendors.slice(0, 3).map((v) => {
+      const vendor: VendorSuggestion = {
+        name: v.name || 'Vendor',
+        category: label,
+        description: v.description || '',
+        priceRange: v.priceRange || 'â¬â«',
+        rating: typeof v.rating === 'number' ? Math.round(v.rating * 10) / 10 : 4.5,
+        reviewCount: typeof v.reviewCount === 'number' ? v.reviewCount : 50,
+        tags: [category, style, eventType].filter(Boolean),
+        address: v.address || undefined,
+        phone: v.phone || undefined,
+        website: v.website || undefined,
+        whyRecommended: v.whyRecommended || undefined,
+        budgetAllocation: typeof v.budgetAllocation === 'number' ? v.budgetAllocation : categoryBudget,
+      }
+      if (isProductCat && amazonLinks) {
+        vendor.productLinks = amazonLinks.map((link) => ({
+          title: link.title,
+          url: `https://www.amazon.it/s?k=${link.keywords}&ref=fentsi`,
+          description: link.description,
+        }))
+      }
+      return vendor
     })
   } catch (err) {
-    if (err instanceof DOMException && err.name === 'AbortError') {
-      console.error(`[vendors] Foursquare timeout for ${category}`)
-    }
+    console.error(`[vendors] AI generation failed for ${category}:`, err)
     return []
-  } finally {
-    clearTimeout(timeout)
   }
 }
 
-// ── Route handler ─────────────────────────────────────────────────────────────
 export async function POST(req: NextRequest) {
   try {
     const ip = getClientIp(req)
@@ -289,51 +190,42 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Rate limit exceeded' }, { status: 429 })
     }
 
-    const googleApiKey     = process.env.GOOGLE_PLACES_API_KEY
-    const foursquareApiKey = process.env.FOURSQUARE_API_KEY
-
-    if (!googleApiKey && !foursquareApiKey) {
-      return NextResponse.json({ error: 'No vendor API key configured' }, { status: 503 })
+    const apiKey = process.env.ANTHROPIC_API_KEY
+    if (!apiKey) {
+      return NextResponse.json({ error: 'AI not configured' }, { status: 503 })
     }
 
-    let rawBody: unknown
+    let body: Record<string, unknown>
     try {
-      rawBody = await req.json()
+      body = await req.json()
     } catch {
-      return NextResponse.json({ error: 'Invalid JSON in request body' }, { status: 400 })
+      return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 })
     }
 
-    const validation = validateVendorSearch(rawBody)
-    if (!validation.valid) {
-      return NextResponse.json({ error: validation.error }, { status: 400 })
+    const categories    = (body.categories as string[]) ?? []
+    const eventType     = (body.eventType  as string)   ?? 'wedding'
+    const style         = (body.style      as string)   ?? 'elegant'
+    const budget        = Number(body.budget)       || 10000
+    const guestsCount   = Number(body.guestsCount)  || 50
+    const locationName  = (body.locationName as string) ?? (body.region as string) ?? 'Italy'
+
+    if (!categories.length) {
+      return NextResponse.json({ error: 'No categories specified' }, { status: 400 })
     }
 
-    const { lat, lng, categories, radiusMeters } = validation.data
-    const body = rawBody as Record<string, unknown>
-    const eventType   = (body.eventType   as string) ?? 'wedding'
-    const style       = (body.style       as string) ?? ''
-    const budget      = Number(body.budget)      || 10000
-    const guestsCount = Number(body.guestsCount) || 50
-
-    const useGoogle = !!googleApiKey
-    console.log(`[vendors] Using ${useGoogle ? 'Google Places' : 'Foursquare'} | Event: ${eventType}, Style: ${style}`)
+    const anthropic = new Anthropic({ apiKey })
+    console.log(`[vendors] AI generating ${categories.length} categories for ${eventType} in ${locationName}`)
 
     const results = await Promise.allSettled(
-      categories.slice(0, 15).map((cat: string) => {
-        const query = buildQuery(cat, eventType, style)
-        console.log(`[vendors] ${cat} → "${query}"`)
-
-        const search = useGoogle
-          ? searchCategoryGoogle(cat, query, lat, lng, radiusMeters, googleApiKey!)
-          : searchCategoryFoursquare(cat, query, lat, lng, radiusMeters, foursquareApiKey!)
-
-        return search.then((vendors) => ({ category: cat, vendors }))
-      })
+      categories.slice(0, 12).map((cat) =>
+        generateCategoryVendors(cat, eventType, style, budget, guestsCount, locationName, anthropic)
+          .then((vendors) => ({ category: cat, vendors }))
+      )
     )
 
     const vendorsByCategory: Record<string, VendorSuggestion[]> = {}
     results.forEach((r) => {
-      if (r.status === 'fulfilled') {
+      if (r.status === 'fulfilled' && r.value.vendors.length > 0) {
         vendorsByCategory[r.value.category] = r.value.vendors
       }
     })
@@ -341,11 +233,11 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       vendorsByCategory,
       totalFound: Object.values(vendorsByCategory).flat().length,
-      source: useGoogle ? 'google_places' : 'foursquare',
-      context: { eventType, style, budget, guestsCount },
+      source: 'ai_generated',
+      context: { eventType, style, budget, guestsCount, locationName },
     })
   } catch (err) {
     console.error('[vendors] Route error:', err)
-    return NextResponse.json({ error: 'Failed to search vendors' }, { status: 500 })
+    return NextResponse.json({ error: 'Failed to generate vendors' }, { status: 500 })
   }
 }
