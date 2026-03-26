@@ -22,7 +22,7 @@ import toast from 'react-hot-toast'
 import VendorSelectionWizard from '@/components/vendors/VendorSelectionWizard'
 import PlanPaywall from '@/components/dashboard/PlanPaywall'
 
-// ââ Map backend plan response â frontend EventPlan type ââââââââââââââââââââââ
+// ── Map backend plan response → frontend EventPlan type ──────────────────────
 
 interface BackendPlanResponse {
   id: string
@@ -133,16 +133,16 @@ async function exportPlanPdf(planId: string): Promise<void> {
 }
 
 const BUDGET_LABELS: Record<keyof BudgetBreakdown, string> = {
-  catering:     'ð½ï¸ Catering',
-  photography:  'ð¸ Photography',
-  video:        'ð¬ Video',
-  venue:        'ðï¸ Venue',
-  flowers_decor:'ð Flowers & DÃ©cor',
-  music:        'ðµ Music',
-  wedding_cake: 'ð Wedding Cake',
-  attire:       'ð Attire',
-  transport:    'ð Transport',
-  other:        'â¨ Other',
+  catering:     '🍽️ Catering',
+  photography:  '📸 Photography',
+  video:        '🎬 Video',
+  venue:        '🏛️ Venue',
+  flowers_decor:'💐 Flowers & Décor',
+  music:        '🎵 Music',
+  wedding_cake: '🎂 Wedding Cake',
+  attire:       '👗 Attire',
+  transport:    '🚗 Transport',
+  other:        '✨ Other',
 }
 
 const PRIORITY_COLORS: Record<string, string> = {
@@ -151,7 +151,7 @@ const PRIORITY_COLORS: Record<string, string> = {
   low:    'text-green-400 bg-green-400/10',
 }
 
-// ââ Budget bar ââââââââââââââââââââââââââââââââââââââââââââââââââââââââââââââââ
+// ── Budget bar ────────────────────────────────────────────────────────────────
 function BudgetBar({ label, amount, total }: { label: string; amount: number; total: number }) {
   const pct = Math.round((amount / total) * 100)
   return (
@@ -175,22 +175,22 @@ function BudgetBar({ label, amount, total }: { label: string; amount: number; to
   )
 }
 
-// ââ Category emoji map ââââââââââââââââââââââââââââââââââââââââââââââââââââââââ
+// ── Category emoji map ────────────────────────────────────────────────────────
 const CATEGORY_EMOJI: Record<string, string> = {
-  venue:           'ðï¸',
-  catering:        'ð½ï¸',
-  photography:     'ð¸',
-  video:           'ð¬',
-  flowers_decor:   'ð',
-  music:           'ðµ',
-  wedding_cake:    'ð',
-  transport:       'ð',
-  entertainment:   'â¨',
-  lighting:        'ð¡',
-  wedding_planner: 'ð',
+  venue:           '🏛️',
+  catering:        '🍽️',
+  photography:     '📸',
+  video:           '🎬',
+  flowers_decor:   '💐',
+  music:           '🎵',
+  wedding_cake:    '🎂',
+  transport:       '🚗',
+  entertainment:   '✨',
+  lighting:        '💡',
+  wedding_planner: '📋',
 }
 
-// ââ Rich vendor card ââââââââââââââââââââââââââââââââââââââââââââââââââââââââââ
+// ── Rich vendor card ──────────────────────────────────────────────────────────
 function VendorCard({
   vendor,
   index,
@@ -281,7 +281,7 @@ function VendorCard({
           </div>
         ) : null}
 
-        {/* ââ Book via Fentsi CTA (primary) âââââââââââââââââââââââ */}
+        {/* ── Book via Fentsi CTA (primary) ─────────────────────── */}
         <button
           onClick={() => onToggle(vendor)}
           className={`flex items-center justify-center gap-2 w-full py-2.5 rounded-xl text-sm font-semibold transition-all mb-2 ${
@@ -297,7 +297,7 @@ function VendorCard({
           )}
         </button>
 
-        {/* ââ Website / secondary links ââââââââââââââââââââââââââââ */}
+        {/* ── Website / secondary links ──────────────────────────── */}
         <div className="flex gap-2">
           {website && (
             <a
@@ -329,7 +329,7 @@ function VendorCard({
   )
 }
 
-// ââ Booking modal âââââââââââââââââââââââââââââââââââââââââââââââââââââââââââââ
+// ── Booking modal ─────────────────────────────────────────────────────────────
 function BookingModal({
   vendors,
   onClose,
@@ -383,7 +383,7 @@ function BookingModal({
         }
       }
     } else if (mode === 'coordination') {
-      // No backend plan â use Stripe checkout
+      // No backend plan — use Stripe checkout
       try {
         const res = await fetch('/api/checkout/booking', {
           method: 'POST',
@@ -403,7 +403,7 @@ function BookingModal({
         setStep('summary')
       }
     } else {
-      // Free enquiry â call backend quote endpoints if available
+      // Free enquiry — call backend quote endpoints if available
       if (backendPlanId) {
         try {
           // Request quotes for each selected vendor that has a backend vendor ID
@@ -521,7 +521,7 @@ function BookingModal({
                 <div>
                   <div className="flex items-center gap-2 mb-0.5">
                     <p className="text-sm font-semibold text-white">Pacchetto coordinamento</p>
-                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-400 font-medium">â¬99</span>
+                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-400 font-medium">€99</span>
                   </div>
                   <p className="text-xs text-white/45 leading-relaxed">Il team Fentsi gestisce tutte le trattative, contratti e conferme con i fornitori al posto tuo</p>
                 </div>
@@ -541,8 +541,8 @@ function BookingModal({
           <div className="p-6 space-y-4">
             <p className="text-sm text-white/50">
               {mode === 'enquiry'
-                ? 'Inserisci i tuoi dati â invieremo le richieste di preventivo ai fornitori.'
-                : 'Inserisci i tuoi dati per procedere al pagamento del pacchetto coordinamento (â¬99).'}
+                ? 'Inserisci i tuoi dati — invieremo le richieste di preventivo ai fornitori.'
+                : 'Inserisci i tuoi dati per procedere al pagamento del pacchetto coordinamento (€99).'}
             </p>
 
             <div className="space-y-3">
@@ -580,7 +580,7 @@ function BookingModal({
                 disabled={!email || !name}
                 className="flex-2 flex-1 py-3 rounded-xl bg-gradient-to-r from-rose-500 to-orange-400 text-white font-semibold text-sm hover:opacity-90 disabled:opacity-40 transition-opacity"
               >
-                {mode === 'enquiry' ? 'Invia richieste' : 'Paga â¬99 â'}
+                {mode === 'enquiry' ? 'Invia richieste' : 'Paga €99 →'}
               </button>
             </div>
           </div>
@@ -590,7 +590,7 @@ function BookingModal({
           <div className="p-12 flex flex-col items-center gap-4">
             <Loader2 size={32} className="text-rose-400 animate-spin" />
             <p className="text-white/60 text-sm">
-              {mode === 'enquiry' ? 'Invio richieste ai fornitorià¦ : 'Reindirizzamento al pagamentoâ¦'}
+              {mode === 'enquiry' ? 'Invio richieste ai fornitori…' : 'Reindirizzamento al pagamento…'}
             </p>
           </div>
         )}
@@ -602,7 +602,7 @@ function BookingModal({
             </div>
             <h3 className="text-xl font-bold text-white">Richieste inviate!</h3>
             <p className="text-white/50 text-sm max-w-xs">
-              Abbiamo inviato le richieste di preventivo a {vendors.length} fornitori. Riceverai risposta su <span className="text-white/80">{email}</span> entro 24â48 ore.
+              Abbiamo inviato le richieste di preventivo a {vendors.length} fornitori. Riceverai risposta su <span className="text-white/80">{email}</span> entro 24–48 ore.
             </p>
             <button
               onClick={onClose}
@@ -617,7 +617,7 @@ function BookingModal({
   )
 }
 
-// ââ Main dashboard (inner â uses useSearchParams, must be inside Suspense) ââââ
+// ── Main dashboard (inner — uses useSearchParams, must be inside Suspense) ────
 function DashboardContent() {
   const { plan: storePlan, data, setPlan: setStorePlan } = useOnboardingStore()
   const { isAuthenticated } = useAuth()
@@ -674,7 +674,7 @@ function DashboardContent() {
       else next.add(vendor.name)
       return next
     })
-   }, [])
+  }, [])
 
   // Called when the vendor selection wizard completes
   const handleWizardComplete = useCallback(
@@ -718,7 +718,7 @@ function DashboardContent() {
     return (
       <div className="min-h-screen bg-[#09090F] flex items-center justify-center">
         <div className="text-center">
-          <div className="text-4xl mb-4">ð¤</div>
+          <div className="text-4xl mb-4">🤔</div>
           <p className="text-white/50 mb-6">No plan found</p>
           <Link href="/onboarding"
             className="px-6 py-3 rounded-full bg-gradient-to-r from-rose-500 to-orange-400 text-white font-medium">
@@ -745,7 +745,7 @@ function DashboardContent() {
   return (
     <div className="min-h-screen bg-[#09090F]">
 
-      {/* ââ Success toast ââââââââââââââââââââââââââââââââââââââââââââââââ */}
+      {/* ── Success toast ──────────────────────────────────────────────── */}
       <AnimatePresence>
         {successToast && (
           <motion.div
@@ -759,7 +759,7 @@ function DashboardContent() {
         )}
       </AnimatePresence>
 
-      {/* ââ Header ââââââââââââââââââââââââââââââââââââââââââââââââââââââââ */}
+      {/* ── Header ──────────────────────────────────────────────────────── */}
       <header className="sticky top-0 z-40 px-6 py-4 flex items-center justify-between glass border-b border-white/5">
         <Link href="/onboarding" className="flex items-center gap-2 text-white/50 hover:text-white transition-colors">
           <ArrowLeft size={16} />
@@ -790,7 +790,7 @@ function DashboardContent() {
 
       <div className="max-w-4xl mx-auto px-6 py-10">
 
-        {/* ââ Hero card âââââââââââââââââââââââââââââââââââââââââââââââââ */}
+        {/* ── Hero card ───────────────────────────────────────────────── */}
         <motion.div
           initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }}
           className="relative p-8 rounded-3xl overflow-hidden mb-8"
@@ -820,7 +820,7 @@ function DashboardContent() {
               {[
                 { icon: Users,      label: `${data.guestsCount} guests`,                          sub: 'invited' },
                 { icon: TrendingUp, label: formatCurrency(totalBudget),                           sub: 'total budget' },
-                { icon: MapPin,     label: plan.locationDisplay || data.region || 'â',             sub: 'location' },
+                { icon: MapPin,     label: plan.locationDisplay || data.region || '—',             sub: 'location' },
               ].map((s) => (
                 <div key={s.label} className="flex items-center gap-3">
                   <div className="w-9 h-9 rounded-xl bg-white/5 flex items-center justify-center">
@@ -837,10 +837,10 @@ function DashboardContent() {
         </motion.div>
 
         <div className="grid md:grid-cols-2 gap-8">
-          {/* ââ Budget breakdown ââââââââââââââââââââââââââââââââââââââââ */}
+          {/* ── Budget breakdown ──────────────────────────────────────── */}
           <motion.section initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.1 }}>
             <h2 className="text-lg font-semibold mb-5 flex items-center gap-2">
-              <span className="w-6 h-6 rounded-lg bg-rose-500/20 flex items-center justify-center text-xs">ð°</span>
+              <span className="w-6 h-6 rounded-lg bg-rose-500/20 flex items-center justify-center text-xs">💰</span>
               Budget Breakdown
             </h2>
             <div className="space-y-4">
@@ -857,10 +857,10 @@ function DashboardContent() {
             </div>
           </motion.section>
 
-          {/* ââ Timeline âââââââââââââââââââââââââââââââââââââââââââââââ */}
+          {/* ── Timeline ─────────────────────────────────────────────── */}
           <motion.section initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.15 }}>
             <h2 className="text-lg font-semibold mb-5 flex items-center gap-2">
-              <span className="w-6 h-6 rounded-lg bg-blue-500/20 flex items-center justify-center text-xs">ð</span>
+              <span className="w-6 h-6 rounded-lg bg-blue-500/20 flex items-center justify-center text-xs">📅</span>
               Timeline
             </h2>
             <div className="space-y-3">
@@ -886,7 +886,7 @@ function DashboardContent() {
           </motion.section>
         </div>
 
-        {/* ââ Vendors grouped by category ââââââââââââââââââââââââââââââââââ */}
+        {/* ── Vendors grouped by category ────────────────────────────────── */}
         {(() => {
           // Group vendors by category
           const grouped = plan.vendors.reduce<Record<string, VendorSuggestion[]>>((acc, v) => {
@@ -901,7 +901,7 @@ function DashboardContent() {
             <motion.section initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.2 }} className="mt-10">
               <div className="flex items-center justify-between mb-6">
                 <h2 className="text-lg font-semibold flex items-center gap-2">
-                  <span className="w-6 h-6 rounded-lg bg-amber-500/20 flex items-center justify-center text-xs">â­</span>
+                  <span className="w-6 h-6 rounded-lg bg-amber-500/20 flex items-center justify-center text-xs">⭐</span>
                   Recommended Vendors
                 </h2>
                 {plan.vendorsFromGooglePlaces && (
@@ -916,7 +916,7 @@ function DashboardContent() {
                   const catKey = cat.toLowerCase().replace(/\s+/g, '_').replace('&', '')
                   const emoji  = CATEGORY_EMOJI[catKey] ??
                     CATEGORY_EMOJI[Object.keys(CATEGORY_EMOJI).find(k => cat.toLowerCase().includes(k)) ?? ''] ??
-                    'ð·ï¸'
+                    '🏷️'
                   return (
                     <motion.div
                       key={cat}
@@ -932,7 +932,7 @@ function DashboardContent() {
                         <span className="text-xs text-white/30">{grouped[cat].length} option{grouped[cat].length !== 1 ? 's' : ''}</span>
                       </div>
 
-                      {/* Vendor cards â s columns on desktop */}
+                      {/* Vendor cards — 3 columns on desktop */}
                       <div className="grid md:grid-cols-3 gap-4">
                         {grouped[cat].map((v, i) => (
                           <VendorCard
@@ -952,10 +952,10 @@ function DashboardContent() {
           ) : null
         })()}
 
-        {/* ââ Tips ââââââââââââââââââââââââââââââââââââââââââââââââââââââââ */}
+        {/* ── Tips ──────────────────────────────────────────────────────── */}
         <motion.section initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.25 }} className="mt-10">
           <h2 className="text-lg font-semibold mb-5 flex items-center gap-2">
-            <span className="w-6 h-6 rounded-lg bg-green-500/20 flex items-center justify-center text-xs">ð¡</span>
+            <span className="w-6 h-6 rounded-lg bg-green-500/20 flex items-center justify-center text-xs">💡</span>
             Fentsi Tips
           </h2>
           <div className="space-y-3">
@@ -972,7 +972,7 @@ function DashboardContent() {
           </div>
         </motion.section>
 
-        {/* ââ Upgrade CTA âââââââââââââââââââââââââââââââââââââââââââââââââ */}
+        {/* ── Upgrade CTA ───────────────────────────────────────────────── */}
         <motion.div
           initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.3 }}
           className="mt-12 mb-8 p-8 rounded-3xl relative overflow-hidden text-center"
@@ -1002,7 +1002,7 @@ function DashboardContent() {
         {selectedVendors.length > 0 && <div className="h-28" />}
       </div>
 
-      {/* ââ Sticky booking bar ââââââââââââââââââââââââââââââââââââââââââââââ */}
+      {/* ── Sticky booking bar ────────────────────────────────────────────── */}
       <AnimatePresence>
         {selectedVendors.length > 0 && (
           <motion.div
@@ -1025,7 +1025,7 @@ function DashboardContent() {
                     {selectedVendors.length} servizi selezionati
                   </p>
                   <p className="text-xs text-white/40">
-                    {selectedVendors.map((v) => v.category).join(' Â· ')}
+                    {selectedVendors.map((v) => v.category).join(' · ')}
                   </p>
                 </div>
               </div>
@@ -1049,7 +1049,7 @@ function DashboardContent() {
         )}
       </AnimatePresence>
 
-      {/* ââ Booking modal âââââââââââââââââââââââââââââââââââââââââââââââââââ */}
+      {/* ── Booking modal ─────────────────────────────────────────────────── */}
       <AnimatePresence>
         {bookingModalOpen && (
           <BookingModal
@@ -1065,7 +1065,7 @@ function DashboardContent() {
   )
 }
 
-// ââ Page export â wraps DashboardContent in Suspense (required by useSearchParams) ââ
+// ── Page export — wraps DashboardContent in Suspense (required by useSearchParams) ──
 export default function DashboardPage() {
   return (
     <Suspense fallback={
