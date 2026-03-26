@@ -4,8 +4,8 @@
  * Pipeline:
  * 1. Validate & sanitize OnboardingData from wizard
  * 2. Rate limit by IP (5 plans per hour)
- * 3. If lat/lng available → fetch real vendors from Foursquare (/api/vendors)
- * 4. Pass real vendors to Claude → generate personalised event plan
+ * 3. If lat/lng available â fetch real vendors from Foursquare (/api/vendors)
+ * 4. Pass real vendors to Claude â generate personalised event plan
  * 5. Save to Supabase (if configured), linking to authenticated user
  * 6. Return { plan, eventId }
  */
@@ -20,7 +20,7 @@ import { checkRateLimit, getClientIp } from '@/lib/rate-limit'
 
 export const dynamic = 'force-dynamic'
 
-// ── Categories to search based on selected services ───────────────────────────
+// ââ Categories to search based on selected services âââââââââââââââââââââââââââ
 const SERVICE_TO_CATEGORY: Record<string, string> = {
   catering:        'catering',
   photography:     'photography',
@@ -34,35 +34,31 @@ const SERVICE_TO_CATEGORY: Record<string, string> = {
   lighting:        'lighting',
 }
 
-// ── Fetch real vendors from /api/vendors route (Google Places or Foursquare) ──
+// ââ Fetch AI-generated vendors from /api/vendors route ââââââââââââââââââââââââ
 async function fetchRealVendors(
-  data: { locationLat: number | null; locationLng: number | null; services: string[]; eventType?: string | null; styles?: string[]; budget?: number; guestsCount?: number },
+  data: { locationLat: number | null; locationLng: number | null; region?: string | null; services: string[]; eventType?: string | null; styles?: string[]; budget?: number; guestsCount?: number },
   baseUrl: string
 ): Promise<Record<string, VendorSuggestion[]>> {
-  if (!data.locationLat || !data.locationLng) return {}
-  const hasVendorApi = !!(process.env.GOOGLE_PLACES_API_KEY || process.env.FOURSQUARE_API_KEY)
-  if (!hasVendorApi) return {}
+  if (!process.env.ANTHROPIC_API_KEY) return {}
 
   const categories = Array.from(
     new Set(['venue', ...data.services.map((s) => SERVICE_TO_CATEGORY[s]).filter(Boolean)])
   )
 
   const controller = new AbortController()
-  const timeout = setTimeout(() => controller.abort(), 15000) // 15s timeout
+  const timeout = setTimeout(() => controller.abort(), 50000) // 50s for AI generation
 
   try {
     const res = await fetch(`${baseUrl}/api/vendors`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        lat:         data.locationLat,
-        lng:         data.locationLng,
         categories,
-        eventType:   data.eventType,
-        style:       data.styles?.[0] ?? '',      // primary style drives search keywords
-        budget:      data.budget,
-        guestsCount: data.guestsCount,
-        radiusMeters: 40000,
+        eventType:    data.eventType,
+        style:        data.styles?.[0] ?? '',
+        budget:       data.budget,
+        guestsCount:  data.guestsCount,
+        locationName: data.region ?? 'Italy',
       }),
       signal: controller.signal,
     })
@@ -82,7 +78,7 @@ async function fetchRealVendors(
   }
 }
 
-// ── Route handler ─────────────────────────────────────────────────────────────
+// ââ Route handler âââââââââââââââââââââââââââââââââââââââââââââââââââââââââââââ
 export async function POST(req: NextRequest) {
   try {
     // Rate limit: 5 plan generations per hour per IP
@@ -122,12 +118,10 @@ export async function POST(req: NextRequest) {
     let realVendors: Record<string, VendorSuggestion[]> = {}
     const hasLocation = !!(data.locationLat && data.locationLng)
 
-    const hasVendorApi = !!(process.env.GOOGLE_PLACES_API_KEY || process.env.FOURSQUARE_API_KEY)
-    if (hasLocation && hasVendorApi) {
-      const source = process.env.GOOGLE_PLACES_API_KEY ? 'Google Places' : 'Foursquare'
-      console.log(`[generate-plan] Fetching vendors via ${source} near ${data.region}`)
+    if (process.env.ANTHROPIC_API_KEY) {
+      console.log(`[generate-plan] Generating AI vendors for ${data.region ?? 'Italy'}`)
       realVendors = await fetchRealVendors(data, baseUrl)
-      console.log(`[generate-plan] Found vendors in ${Object.keys(realVendors).length} categories`)
+      console.log(`[generate-plan] Generated vendors in ${Object.keys(realVendors).length} categories`)
     }
 
     // Step 2: Generate plan with Claude
@@ -135,7 +129,7 @@ export async function POST(req: NextRequest) {
     if (process.env.ANTHROPIC_API_KEY) {
       plan = await generateEventPlan(data, realVendors)
     } else {
-      console.warn('[generate-plan] No ANTHROPIC_API_KEY — using mock plan')
+      console.warn('[generate-plan] No ANTHROPIC_API_KEY â using mock plan')
       plan = getMockPlan(data)
     }
 
@@ -151,7 +145,7 @@ export async function POST(req: NextRequest) {
           const user = await getServerUser()
           userId = user?.id ?? null
         } catch {
-          // No auth session — event will be anonymous
+          // No auth session â event will be anonymous
         }
 
         const { data: event, error } = await supabase
