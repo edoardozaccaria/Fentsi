@@ -59,7 +59,7 @@ export interface OnboardingData {
   priorities: EventPriority[]
   // Step 8
   services: EventService[]
-  // Step 9 — enriched with Google Places geocoding
+  // Step 9 â enriched with Google Places geocoding
   region: string | null           // human-readable city "Florence, Italy"
   locationLat: number | null      // latitude from Google Places Autocomplete
   locationLng: number | null      // longitude from Google Places Autocomplete
@@ -83,7 +83,7 @@ export interface BudgetBreakdown {
   other: number
 }
 
-// ── Raw Google Places API response shape ─────────────────────────────────────
+// ââ Raw Google Places API response shape âââââââââââââââââââââââââââââââââââââ
 export interface GooglePlace {
   id: string
   displayName: { text: string; languageCode: string }
@@ -103,13 +103,13 @@ export interface GooglePlace {
   googleMapsUri?: string
 }
 
-// ── Vendor enriched for the plan (combines Google Places + AI reasoning) ─────
+// ââ Vendor enriched for the plan (combines Google Places + AI reasoning) âââââ
 export interface VendorSuggestion {
   // Core (always present)
   name: string
   category: string
   description: string
-  priceRange: string   // e.g. "€€" or "€1,200 – €2,800"
+  priceRange: string   // e.g. "â¬â¬" or "â¬1,200 â â¬2,800"
   rating: number
   tags: string[]
   // Google Places enrichment (present when real data available)
@@ -123,6 +123,8 @@ export interface VendorSuggestion {
   // AI reasoning
   whyRecommended?: string   // 1-sentence AI explanation
   budgetAllocation?: number // euro amount allocated from budget
+  // Product links for decorative / product-heavy categories (Amazon.it searches)
+  productLinks?: { title: string; url: string; description: string }[]
 }
 
 export interface EventPlan {
@@ -150,7 +152,7 @@ export interface FentsiEvent {
   updatedAt: string
 }
 
-// ── Vendor search API types ───────────────────────────────────────────────────
+// ââ Vendor search API types âââââââââââââââââââââââââââââââââââââââââââââââââââ
 export interface VendorSearchRequest {
   lat: number
   lng: number
