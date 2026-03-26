@@ -1,6 +1,6 @@
 import Stripe from 'stripe'
 
-// Lazy — not instantiated at module level (would crash Next.js build without env vars)
+// Lazy â not instantiated at module level (would crash Next.js build without env vars)
 export function getStripe() {
   if (!process.env.STRIPE_SECRET_KEY) {
     throw new Error('STRIPE_SECRET_KEY is not configured')
@@ -12,18 +12,18 @@ export function getStripe() {
 
 export const PLANS = {
   single: {
-    name: 'Single Event',
+    name: 'Fentsi Piano',
     price: 4.99,
     priceId: process.env.STRIPE_SINGLE_PRICE_ID || null,
     features: [
-      '1 piano AI completo',
-      'Fornitori reali Foursquare',
-      '3 opzioni per categoria',
-      'Filtro budget e stile',
+      '1 evento completo al mese',
+      'Fornitori AI personalizzati',
+      '3 opzioni selezionate per te',
+      'Link prodotti Amazon inclusi',
       'Export PDF del piano',
     ],
     eventsLimit: 1,
-    oneTime: true,
+    oneTime: false,   // monthly subscription
   },
   pro: {
     name: 'Pro',
@@ -57,7 +57,7 @@ export const PLANS = {
   },
 } as const
 
-// ── One-time add-on products ───────────────────────────────────────────────────
+// ââ One-time add-on products âââââââââââââââââââââââââââââââââââââââââââââââââââ
 export const ONE_TIME_PRODUCTS = {
   coordination: {
     name: 'Pacchetto Coordinamento',
