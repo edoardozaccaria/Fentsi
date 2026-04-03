@@ -48,7 +48,7 @@ export default function PlanPaywall({ plan, userEmail }: Props) {
     }
   }
 
-  // ââ Teaser stats (blurred data to entice) âââââââââââââââââââââââââââââââââ
+  // ── Teaser stats (blurred data to entice) ─────────────────────────────────
   const totalBudget = Object.values(plan.budgetBreakdown).reduce((a, b) => a + b, 0) || 0
   const vendorCount = plan.vendors.length
 
@@ -81,7 +81,7 @@ export default function PlanPaywall({ plan, userEmail }: Props) {
           className="text-center mb-10"
         >
           <h1 className="text-3xl sm:text-4xl font-bold text-white mb-3 leading-tight">
-            Il tuo piano Ã¨ pronto! ð
+            Il tuo piano è pronto! 🎉
           </h1>
           <p className="text-white/50 text-base max-w-md mx-auto">
             Sblocca il piano completo con fornitori, budget e timeline personalizzati per il tuo evento.
@@ -132,7 +132,7 @@ export default function PlanPaywall({ plan, userEmail }: Props) {
         >
           {[
             { icon: Sparkles,  label: 'Fornitori trovati', value: `${vendorCount}+` },
-            { icon: Users,     label: 'Budget allocato',   value: totalBudget > 0 ? formatCurrency(totalBudget) : 'â' },
+            { icon: Users,     label: 'Budget allocato',   value: totalBudget > 0 ? formatCurrency(totalBudget) : '—' },
             { icon: Calendar,  label: 'Steps nel piano',   value: `${Math.max(plan.timeline?.length ?? 0, 8)}` },
           ].map(({ icon: Icon, label, value }) => (
             <div key={label} className="rounded-2xl bg-white/[0.03] border border-white/8 p-4 text-center">
@@ -153,10 +153,10 @@ export default function PlanPaywall({ plan, userEmail }: Props) {
           {/* Price */}
           <div className="text-center mb-6">
             <div className="flex items-end justify-center gap-1 mb-1">
-              <span className="text-5xl font-bold text-white">â¬4,99</span>
+              <span className="text-5xl font-bold text-white">€4,99</span>
               <span className="text-white/40 text-base mb-2">/mese</span>
             </div>
-            <p className="text-white/40 text-sm">1 evento al mese Â· Cancella quando vuoi</p>
+            <p className="text-white/40 text-sm">1 evento al mese · Cancella quando vuoi</p>
           </div>
 
           {/* Feature list */}
@@ -198,7 +198,7 @@ export default function PlanPaywall({ plan, userEmail }: Props) {
             <Star size={11} fill="currentColor" />
             <span>Pagamento sicuro Stripe</span>
           </div>
-          <span>Â·</span>
+          <span>·</span>
           <div className="flex items-center gap-1.5">
             <Lock size={11} />
             <span>Cancellazione in qualsiasi momento</span>

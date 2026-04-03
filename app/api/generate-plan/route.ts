@@ -4,8 +4,8 @@
  * Pipeline:
  * 1. Validate & sanitize OnboardingData from wizard
  * 2. Rate limit by IP (5 plans per hour)
- * 3. If lat/lng available â fetch real vendors from Foursquare (/api/vendors)
- * 4. Pass real vendors to Claude â generate personalised event plan
+ * 3. If lat/lng available → fetch real vendors from Foursquare (/api/vendors)
+ * 4. Pass real vendors to Claude → generate personalised event plan
  * 5. Save to Supabase (if configured), linking to authenticated user
  * 6. Return { plan, eventId }
  */
@@ -20,7 +20,7 @@ import { checkRateLimit, getClientIp } from '@/lib/rate-limit'
 
 export const dynamic = 'force-dynamic'
 
-// ââ Categories to search based on selected services âââââââââââââââââââââââââââ
+// ── Categories to search based on selected services ───────────────────────────
 const SERVICE_TO_CATEGORY: Record<string, string> = {
   catering:        'catering',
   photography:     'photography',
@@ -34,7 +34,7 @@ const SERVICE_TO_CATEGORY: Record<string, string> = {
   lighting:        'lighting',
 }
 
-// ââ Fetch AI-generated vendors from /api/vendors route ââââââââââââââââââââââââ
+// ── Fetch AI-generated vendors from /api/vendors route ────────────────────────
 async function fetchRealVendors(
   data: { locationLat: number | null; locationLng: number | null; region?: string | null; services: string[]; eventType?: string | null; styles?: string[]; budget?: number; guestsCount?: number },
   baseUrl: string
@@ -78,7 +78,7 @@ async function fetchRealVendors(
   }
 }
 
-// ââ Route handler âââââââââââââââââââââââââââââââââââââââââââââââââââââââââââââ
+// ── Route handler ─────────────────────────────────────────────────────────────
 export async function POST(req: NextRequest) {
   try {
     // Rate limit: 5 plan generations per hour per IP
@@ -129,7 +129,7 @@ export async function POST(req: NextRequest) {
     if (process.env.ANTHROPIC_API_KEY) {
       plan = await generateEventPlan(data, realVendors)
     } else {
-      console.warn('[generate-plan] No ANTHROPIC_API_KEY â using mock plan')
+      console.warn('[generate-plan] No ANTHROPIC_API_KEY — using mock plan')
       plan = getMockPlan(data)
     }
 
@@ -145,7 +145,7 @@ export async function POST(req: NextRequest) {
           const user = await getServerUser()
           userId = user?.id ?? null
         } catch {
-          // No auth session â event will be anonymous
+          // No auth session — event will be anonymous
         }
 
         const { data: event, error } = await supabase

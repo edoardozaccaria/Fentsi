@@ -8,8 +8,8 @@ import { cookies } from 'next/headers'
 import type { Database } from './supabase'
 
 // ── Server client with cookies (for Server Components & Route Handlers) ─────
-export function createServerSupabaseWithCookies() {
-  const cookieStore = cookies()
+export async function createServerSupabaseWithCookies() {
+  const cookieStore = await cookies()
 
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL
   const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
@@ -44,7 +44,7 @@ export function createServerSupabaseWithCookies() {
 // ── Helper: get current user from cookies (for API routes) ──────────────────
 export async function getServerUser() {
   try {
-    const supabase = createServerSupabaseWithCookies()
+    const supabase = await createServerSupabaseWithCookies()
     const { data: { user }, error } = await supabase.auth.getUser()
     if (error || !user) return null
     return user

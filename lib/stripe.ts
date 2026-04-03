@@ -1,6 +1,6 @@
 import Stripe from 'stripe'
 
-// Lazy â not instantiated at module level (would crash Next.js build without env vars)
+// Lazy — not instantiated at module level (would crash Next.js build without env vars)
 export function getStripe() {
   if (!process.env.STRIPE_SECRET_KEY) {
     throw new Error('STRIPE_SECRET_KEY is not configured')
@@ -57,7 +57,7 @@ export const PLANS = {
   },
 } as const
 
-// ââ One-time add-on products âââââââââââââââââââââââââââââââââââââââââââââââââââ
+// ── One-time add-on products ───────────────────────────────────────────────────
 export const ONE_TIME_PRODUCTS = {
   coordination: {
     name: 'Pacchetto Coordinamento',

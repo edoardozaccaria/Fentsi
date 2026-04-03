@@ -10,19 +10,19 @@ import {
 import { VendorSuggestion, EventPlan } from '@/types/event'
 import { formatCurrency } from '@/lib/utils'
 
-// ââ Category metadata âââââââââââââââââââââââââââââââââââââââââââââââââââââââââ
+// ── Category metadata ─────────────────────────────────────────────────────────
 const CATEGORY_META: Record<string, { emoji: string; label: string; subtitle: string }> = {
-  venue:           { emoji: 'ðï¸', label: 'Venue',              subtitle: 'Dove si svolgerÃ  il tuo evento' },
-  catering:        { emoji: 'ð½ï¸', label: 'Catering',           subtitle: 'Il banchetto che ricorderanno' },
-  photography:     { emoji: 'ð¸', label: 'Fotografo',          subtitle: 'I momenti da conservare per sempre' },
-  video:           { emoji: 'ð¬', label: 'Videomaker',         subtitle: 'Il film del tuo evento' },
-  flowers_decor:   { emoji: 'ð', label: 'Fiori & DÃ©cor',      subtitle: 'L\'atmosfera che hai immaginato' },
-  music:           { emoji: 'ðµ', label: 'Musica',             subtitle: 'La colonna sonora perfetta' },
-  wedding_cake:    { emoji: 'ð', label: 'Wedding Cake',       subtitle: 'La torta dei tuoi sogni' },
-  transport:       { emoji: 'ð', label: 'Trasporti',          subtitle: 'Arriva in grande stile' },
-  entertainment:   { emoji: 'â¨', label: 'Intrattenimento',    subtitle: 'Sorprendi i tuoi ospiti' },
-  lighting:        { emoji: 'ð¡', label: 'Illuminazione',      subtitle: 'La luce giusta per ogni momento' },
-  wedding_planner: { emoji: 'ð', label: 'Wedding Planner',   subtitle: 'Il tuo supporto professionale' },
+  venue:           { emoji: '🏛️', label: 'Venue',              subtitle: 'Dove si svolgerà il tuo evento' },
+  catering:        { emoji: '🍽️', label: 'Catering',           subtitle: 'Il banchetto che ricorderanno' },
+  photography:     { emoji: '📸', label: 'Fotografo',          subtitle: 'I momenti da conservare per sempre' },
+  video:           { emoji: '🎬', label: 'Videomaker',         subtitle: 'Il film del tuo evento' },
+  flowers_decor:   { emoji: '💐', label: 'Fiori & Décor',      subtitle: 'L\'atmosfera che hai immaginato' },
+  music:           { emoji: '🎵', label: 'Musica',             subtitle: 'La colonna sonora perfetta' },
+  wedding_cake:    { emoji: '🎂', label: 'Wedding Cake',       subtitle: 'La torta dei tuoi sogni' },
+  transport:       { emoji: '🚗', label: 'Trasporti',          subtitle: 'Arriva in grande stile' },
+  entertainment:   { emoji: '✨', label: 'Intrattenimento',    subtitle: 'Sorprendi i tuoi ospiti' },
+  lighting:        { emoji: '💡', label: 'Illuminazione',      subtitle: 'La luce giusta per ogni momento' },
+  wedding_planner: { emoji: '📋', label: 'Wedding Planner',   subtitle: 'Il tuo supporto professionale' },
 }
 
 function getCategoryMeta(category: string): { emoji: string; label: string; subtitle: string } {
@@ -30,11 +30,11 @@ function getCategoryMeta(category: string): { emoji: string; label: string; subt
   return (
     CATEGORY_META[key] ??
     CATEGORY_META[Object.keys(CATEGORY_META).find((k) => key.includes(k) || k.includes(key)) ?? ''] ??
-    { emoji: 'ð·ï¸', label: category, subtitle: 'Scegli il fornitore ideale' }
+    { emoji: '🏷️', label: category, subtitle: 'Scegli il fornitore ideale' }
   )
 }
 
-// ââ Single vendor card in the wizard âââââââââââââââââââââââââââââââââââââââââ
+// ── Single vendor card in the wizard ─────────────────────────────────────────
 function WizardVendorCard({
   vendor,
   isSelected,
@@ -60,7 +60,7 @@ function WizardVendorCard({
           : 'border-white/8 hover:border-white/25'
       }`}
     >
-      {/* ââ Hero photo ââââââââââââââââââââââââââââââââââââââ */}
+      {/* ── Hero photo ────────────────────────────────────── */}
       <div className="relative h-52 overflow-hidden flex-shrink-0">
         {vendor.photoUrl ? (
           <Image
@@ -113,7 +113,7 @@ function WizardVendorCard({
         )}
       </div>
 
-      {/* ââ Content âââââââââââââââââââââââââââââââââââââââââ */}
+      {/* ── Content ───────────────────────────────────────── */}
       <div
         className={`p-5 flex flex-col flex-1 transition-colors ${
           isSelected ? 'bg-rose-500/8' : 'bg-white/[0.02]'
@@ -189,7 +189,7 @@ function WizardVendorCard({
         )}
       </div>
 
-      {/* ââ Selection indicator bottom bar âââââââââââââââââââ */}
+      {/* ── Selection indicator bottom bar ─────────────────── */}
       <div
         className={`h-1 transition-all duration-300 ${
           isSelected ? 'bg-gradient-to-r from-rose-500 to-orange-400' : 'bg-transparent'
@@ -199,7 +199,7 @@ function WizardVendorCard({
   )
 }
 
-// ââ Final summary screen ââââââââââââââââââââââââââââââââââââââââââââââââââââââ
+// ── Final summary screen ──────────────────────────────────────────────────────
 function WizardSummary({
   selections,
   steps,
@@ -218,7 +218,7 @@ function WizardSummary({
       animate={{ opacity: 1, scale: 1 }}
       className="max-w-xl mx-auto text-center"
     >
-      <div className="text-6xl mb-5">ð</div>
+      <div className="text-6xl mb-5">🎉</div>
       <h1 className="text-2xl font-bold text-white mb-2">Selezione completata!</h1>
       <p className="text-white/50 text-sm mb-8">
         Hai scelto {chosen.length} fornitori per il tuo evento
@@ -259,14 +259,14 @@ function WizardSummary({
   )
 }
 
-// ââ Main wizard ââââââââââââââââââââââââââââââââââââââââââââââââââââââââââââââââ
+// ── Main wizard ────────────────────────────────────────────────────────────────
 interface Props {
   plan: EventPlan
   onComplete: (selections: Record<string, VendorSuggestion | null>) => void
 }
 
 export default function VendorSelectionWizard({ plan, onComplete }: Props) {
-  // Group vendors by category â max 3 per category
+  // Group vendors by category — max 3 per category
   const steps = useMemo(() => {
     const grouped: Record<string, VendorSuggestion[]> = {}
     plan.vendors.forEach((v) => {
@@ -356,7 +356,7 @@ export default function VendorSelectionWizard({ plan, onComplete }: Props) {
         <div className="absolute top-0 left-1/2 -translate-x-1/2 w-[600px] h-[300px] bg-rose-500/6 blur-3xl rounded-full" />
       </div>
 
-      {/* ââ Top progress bar ââââââââââââââââââââââââââââââââ */}
+      {/* ── Top progress bar ──────────────────────────────── */}
       <div className="fixed top-0 left-0 right-0 z-20 h-0.5 bg-white/5">
         <motion.div
           className="h-full bg-gradient-to-r from-rose-500 to-orange-400"
@@ -367,7 +367,7 @@ export default function VendorSelectionWizard({ plan, onComplete }: Props) {
 
       <div className="max-w-5xl mx-auto px-4 sm:px-6 py-12 pb-24">
 
-        {/* ââ Fentsi logo âââââââââââââââââââââââââââââââââââââ */}
+        {/* ── Fentsi logo ───────────────────────────────────── */}
         <div className="flex items-center justify-between mb-8">
           <button
             onClick={goPrev}
@@ -385,11 +385,11 @@ export default function VendorSelectionWizard({ plan, onComplete }: Props) {
           </div>
 
           <span className="text-xs text-white/25 tabular-nums">
-            {showSummary ? 'â Completato' : `${currentStep + 1} / ${steps.length}`}
+            {showSummary ? '✓ Completato' : `${currentStep + 1} / ${steps.length}`}
           </span>
         </div>
 
-        {/* ââ Step dots âââââââââââââââââââââââââââââââââââââââ */}
+        {/* ── Step dots ─────────────────────────────────────── */}
         {!showSummary && (
           <div className="flex items-center justify-center gap-1.5 mb-10">
             {steps.map((s, i) => (
@@ -407,7 +407,7 @@ export default function VendorSelectionWizard({ plan, onComplete }: Props) {
           </div>
         )}
 
-        {/* ââ Content area ââââââââââââââââââââââââââââââââââââ */}
+        {/* ── Content area ──────────────────────────────────── */}
         <AnimatePresence mode="wait">
           {showSummary ? (
             <motion.div key="summary">
