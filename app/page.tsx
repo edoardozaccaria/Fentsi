@@ -238,7 +238,7 @@ export default function LandingPage() {
             <a href="#pricing" className="hover:text-white transition-colors">{t.nav.pricing}</a>
           </div>
 
-          {/* Right: lang switch + CTA */}
+          {/* Right: lang switch + Login + CTA */}
           <div className="flex items-center gap-3">
             {/* Language switch */}
             <div className="flex items-center bg-white/5 border border-white/8 rounded-full p-0.5 text-xs font-medium">
@@ -251,6 +251,12 @@ export default function LandingPage() {
                 className={`px-3 py-1 rounded-full transition-all ${lang === 'it' ? 'bg-white text-black' : 'text-white/40 hover:text-white'}`}
               >IT</button>
             </div>
+            <Link
+              href="/login"
+              className="hidden sm:flex items-center px-4 py-2 rounded-full border border-white/15 text-white/70 text-sm font-medium hover:text-white hover:border-white/30 transition-colors"
+            >
+              {lang === 'it' ? 'Accedi' : 'Login'}
+            </Link>
             <Link
               href="/onboarding"
               className="hidden sm:flex items-center gap-1.5 px-4 py-2 rounded-full bg-white text-black text-sm font-semibold hover:bg-white/90 transition-colors"

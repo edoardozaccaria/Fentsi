@@ -6,9 +6,13 @@ import { useRouter } from 'next/navigation'
 import { useOnboardingStore } from '@/lib/store'
 import { getMockPlan } from '@/lib/ai'
 import { apiFetch, ApiError } from '@/lib/api-client'
+import { getSupabase } from '@/lib/supabase'
 import toast from 'react-hot-toast'
 import StepButton from '@/components/ui/StepButton'
-import { User, Mail, Phone, Lock, Sparkles } from 'lucide-react'
+import { User, Mail, Phone, Lock, Sparkles, CheckCircle2 } from 'lucide-react'
+
+// RFC 5322-inspired email regex — rejects "@", "a@", "@b.com"
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/
 
 // ── Map frontend wizard data → backend wizard/submit schema ──────────────────
 
@@ -130,13 +134,14 @@ export default function StepContact() {
   } = useOnboardingStore()
   const router = useRouter()
   const [errors, setErrors] = useState<Record<string, string>>({})
+  const [otpSent, setOtpSent] = useState(false)
   const abortRef = useRef<AbortController | null>(null)
 
   const validate = () => {
     const errs: Record<string, string> = {}
     if (!data.contactName.trim()) errs.name = 'Name is required'
-    if (!data.contactEmail.trim() || !data.contactEmail.includes('@'))
-      errs.email = 'Please enter a valid email'
+    if (!EMAIL_REGEX.test(data.contactEmail.trim()))
+      errs.email = 'Please enter a valid email address (e.g. you@example.com)'
     return errs
   }
 
@@ -149,6 +154,29 @@ export default function StepContact() {
     setErrors({})
     setGenerating(true)
 
+    // ── Step 1: Send Magic Link via Supabase ─────────────────────────────────
+    try {
+      const supabase = getSupabase()
+      const { error: otpError } = await supabase.auth.signInWithOtp({
+        email: data.contactEmail.trim(),
+        options: {
+          // Will redirect to /auth/callback after clicking the magic link
+          emailRedirectTo: `${window.location.origin}/auth/callback`,
+          data: { full_name: data.contactName.trim() },
+        },
+      })
+      if (otpError) {
+        // Non-fatal: log but continue — plan generation still proceeds
+        console.warn('[StepContact] OTP error:', otpError.message)
+      } else {
+        setOtpSent(true)
+        toast.success('Magic link sent! Check your inbox.')
+      }
+    } catch (otpErr) {
+      console.warn('[StepContact] OTP unexpected error:', otpErr)
+    }
+
+    // ── Step 2: Generate the event plan ─────────────────────────────────────
     // Cancel any previous polling
     abortRef.current?.abort()
     const controller = new AbortController()
@@ -194,6 +222,20 @@ export default function StepContact() {
 
   return (
     <div className="space-y-4">
+      {/* Magic link sent confirmation */}
+      {otpSent && (
+        <motion.div
+          initial={{ opacity: 0, y: -8 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="p-3 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 flex items-center gap-3"
+        >
+          <CheckCircle2 size={16} className="text-emerald-400 flex-shrink-0" />
+          <p className="text-xs text-emerald-300">
+            Magic link sent to <strong>{data.contactEmail}</strong> — check your inbox to save your plan.
+          </p>
+        </motion.div>
+      )}
+
       {/* Teaser card */}
       <motion.div
         initial={{ opacity: 0, y: 10 }}

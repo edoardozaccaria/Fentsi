@@ -15,6 +15,45 @@ import Anthropic from '@anthropic-ai/sdk'
 import { VendorSuggestion } from '@/types/event'
 import { checkRateLimit, getClientIp } from '@/lib/rate-limit'
 
+// ── Tavily web search helper ───────────────────────────────────────────────────
+async function tavilySearch(query: string): Promise<string> {
+  const apiKey = process.env.TAVILY_API_KEY
+  if (!apiKey) {
+    console.warn('[vendors:tavily] TAVILY_API_KEY not set — skipping real search')
+    return 'No web search results available (TAVILY_API_KEY not configured).'
+  }
+
+  console.log(`[vendors:tavily] 🔍 Searching web for: "${query}"`)
+
+  const res = await fetch('https://api.tavily.com/search', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      api_key: apiKey,
+      query,
+      search_depth: 'basic',
+      max_results: 5,
+      include_answer: true,
+    }),
+  })
+
+  if (!res.ok) {
+    console.error(`[vendors:tavily] Search failed: ${res.status} ${res.statusText}`)
+    return 'Web search failed — no results available.'
+  }
+
+  const data = await res.json()
+  const results = (data.results ?? []) as Array<{ title: string; url: string; content: string }>
+
+  console.log(`[vendors:tavily] ✅ Got ${results.length} results for: "${query}"`)
+
+  if (!results.length) return 'No results found for this query.'
+
+  return results
+    .map((r, i) => `[${i + 1}] ${r.title}\nURL: ${r.url}\n${r.content?.slice(0, 300)}`)
+    .join('\n\n')
+}
+
 export const dynamic = 'force-dynamic'
 
 // Categories where product links (Amazon.it) are particularly relevant
@@ -83,7 +122,7 @@ interface AIVendor {
   budgetAllocation: number
 }
 
-// ── Generate vendors with Claude ───────────────────────────────────────────────
+// ── Generate vendors with Claude — FORCED to use web search ──────────────────
 async function generateCategoryVendors(
   category: string,
   eventType: string,
@@ -96,7 +135,6 @@ async function generateCategoryVendors(
   const label = CATEGORY_LABELS[category] ?? category
   const isProductCat = PRODUCT_CATEGORIES.has(category)
 
-  // Budget allocation rough percentage per category
   const BUDGET_SHARES: Record<string, number> = {
     venue: 0.30, catering: 0.35, photography: 0.08, video: 0.05,
     flowers_decor: 0.06, music: 0.04, wedding_cake: 0.03,
@@ -104,55 +142,125 @@ async function generateCategoryVendors(
   }
   const categoryBudget = Math.round(budget * (BUDGET_SHARES[category] ?? 0.05))
 
-  const prompt = `You are an expert Italian event planner. Generate exactly 3 vendor suggestions for the "${label}" category.
+  // Tool definition: Claude MUST call this before generating any vendor data
+  const webSearchTool: Anthropic.Tool = {
+    name: 'web_search',
+    description:
+      'Search the web for real, verifiable vendor businesses. YOU MUST call this tool before returning any vendor data. DO NOT invent vendors — only use what you find here.',
+    input_schema: {
+      type: 'object' as const,
+      properties: {
+        query: {
+          type: 'string',
+          description: 'The search query to find real vendors',
+        },
+      },
+      required: ['query'],
+    },
+  }
+
+  const systemPrompt = `You are an expert event planner assistant.
+CRITICAL RULES — READ CAREFULLY:
+1. YOU ARE OBLIGATED to call the web_search tool FIRST before producing any vendor list.
+2. DO NOT invent, fabricate, or hallucinate any vendor. Every vendor MUST come from real web search results.
+3. All vendor URLs ("website" field) MUST be real, verifiable URLs found in the search results.
+4. If search results are insufficient, call web_search again with a refined query.
+5. Only after calling web_search may you produce the final JSON array.`
+
+  const userPrompt = `Find exactly 3 real "${label}" vendors for a ${eventType} event in ${locationName || 'Italy'}.
 
 Event context:
-- Type: ${eventType}
 - Style: ${style || 'elegant'}
 - Total budget: €${budget.toLocaleString('it-IT')}
 - Guests: ${guestsCount}
-- Location: ${locationName || 'Italy'}
 - Category budget: approx €${categoryBudget.toLocaleString('it-IT')}
 
-Rules:
-1. Names must sound like REAL Italian businesses typical for ${locationName || 'Italy'}
-2. Websites: use real-looking .it domains (e.g. "www.villaamalfi.it", "www.fotografianapoli.it")
-3. Prices must be realistic for ${locationName || 'Italy'} and within budget range
-4. whyRecommended must be 1 specific sentence mentioning the event type and style
-5. Rating between 4.1 and 4.9, reviewCount between 24 and 312
-6. Address: realistic Italian address with street and city
-
-Return ONLY a valid JSON array (no markdown, no explanation) with exactly 3 objects:
+STEP 1: Call web_search with a query like: "${label} ${eventType} ${locationName} prezzi recensioni"
+STEP 2: Based ONLY on what you found, return a JSON array of exactly 3 vendors:
 [
   {
-    "name": "...",
-    "description": "2 sentences highlighting unique strengths",
-    "priceRange": "€X,XXX – €X,XXX" or "€€€" or "€€",
+    "name": "exact business name from search",
+    "description": "2 sentences about their strengths",
+    "priceRange": "€X,XXX – €X,XXX",
     "rating": 4.7,
     "reviewCount": 89,
     "address": "Via ..., City",
     "phone": "+39 0XX XXX XXXX",
-    "website": "https://www.example.it",
-    "whyRecommended": "...",
+    "website": "https://real-url-from-search-results.it",
+    "whyRecommended": "1 sentence referencing the event type and style",
     "budgetAllocation": ${Math.round(categoryBudget * 0.9)}
-  },
-  { ... second vendor, slightly different budget allocation ... },
-  { ... third vendor, most premium option ... }
-]`
+  }
+]
+
+Return ONLY the JSON array — no markdown, no explanation.`
 
   try {
-    const msg = await anthropic.messages.create({
-      model: 'claude-haiku-4-5-20251001',
-      max_tokens: 1500,
-      messages: [{ role: 'user', content: prompt }],
-    })
+    const messages: Anthropic.MessageParam[] = [
+      { role: 'user', content: userPrompt },
+    ]
 
-    const text = msg.content[0].type === 'text' ? msg.content[0].text : ''
+    let searchResults = ''
+    let finalText = ''
+
+    // Agentic loop: keep going until we get a text response (after tool use)
+    for (let turn = 0; turn < 5; turn++) {
+      const msg = await anthropic.messages.create({
+        model: 'claude-haiku-4-5-20251001',
+        max_tokens: 2000,
+        system: systemPrompt,
+        tools: [webSearchTool],
+        // Force the AI to use the tool on the first turn
+        tool_choice: turn === 0 ? { type: 'any' as const } : { type: 'auto' as const },
+        messages,
+      })
+
+      // Check if the model wants to use a tool
+      const toolUseBlock = msg.content.find((b): b is Anthropic.ToolUseBlock => b.type === 'tool_use')
+      const textBlock = msg.content.find((b): b is Anthropic.TextBlock => b.type === 'text')
+
+      if (toolUseBlock && toolUseBlock.name === 'web_search') {
+        const input = toolUseBlock.input as { query: string }
+        console.log(`[vendors:tool] 🔧 web_search called for category="${category}" query="${input.query}"`)
+
+        // Execute the real web search
+        searchResults = await tavilySearch(input.query)
+        console.log(`[vendors:tool] 📄 Search results preview: ${searchResults.slice(0, 200)}...`)
+
+        // Feed results back to Claude
+        messages.push({ role: 'assistant', content: msg.content })
+        messages.push({
+          role: 'user',
+          content: [
+            {
+              type: 'tool_result',
+              tool_use_id: toolUseBlock.id,
+              content: searchResults,
+            },
+          ],
+        })
+        continue
+      }
+
+      if (textBlock) {
+        finalText = textBlock.text
+        console.log(`[vendors] ✅ AI produced vendor JSON for category="${category}" (used search: ${!!searchResults})`)
+        break
+      }
+
+      // Unexpected: no tool use and no text — break to avoid infinite loop
+      console.warn(`[vendors] Unexpected stop_reason="${msg.stop_reason}" for category="${category}"`)
+      break
+    }
+
+    if (!finalText) {
+      console.error(`[vendors] No final text produced for category="${category}"`)
+      return []
+    }
 
     // Extract JSON array from the response
-    const jsonMatch = text.match(/\[[\s\S]*\]/)
+    const jsonMatch = finalText.match(/\[[\s\S]*\]/)
     if (!jsonMatch) {
-      console.error(`[vendors] No JSON found for ${category}`)
+      console.error(`[vendors] No JSON array found for ${category}. Response: ${finalText.slice(0, 200)}`)
       return []
     }
 
