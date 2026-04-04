@@ -20,7 +20,7 @@ import {
 import { BudgetBreakdown, VendorSuggestion, EventPlan } from '@/types/event'
 import toast from 'react-hot-toast'
 import VendorSelectionWizard from '@/components/vendors/VendorSelectionWizard'
-import PlanPaywall from '@/components/dashboard/PlanPaywall'
+// PlanPaywall removed — freemium model: plan is always accessible
 
 // ── Map backend plan response → frontend EventPlan type ──────────────────────
 
@@ -629,9 +629,6 @@ function DashboardContent() {
   const [isLoadingPlan, setIsLoadingPlan]        = useState(false)
   const [loadError, setLoadError]                = useState<string | null>(null)
   const [wizardDone, setWizardDone]              = useState(false)
-  // Plan is unlocked after successful Stripe subscription
-  const planUnlocked = searchParams.get('success') === 'true'
-
   const backendPlanId = searchParams.get('planId')
 
   // Fetch plan from backend if planId is in the URL
@@ -732,11 +729,6 @@ function DashboardContent() {
   // Show vendor wizard on first load (if plan has vendors and wizard not yet completed)
   if (!wizardDone && plan.vendors.length > 0) {
     return <VendorSelectionWizard plan={plan} onComplete={handleWizardComplete} />
-  }
-
-  // After wizard, show paywall unless the user just subscribed (?success=true)
-  if (wizardDone && !planUnlocked) {
-    return <PlanPaywall plan={plan} userEmail={data?.contactEmail} />
   }
 
   const selectedVendors = plan.vendors.filter((v) => selectedNames.has(v.name))
