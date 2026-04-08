@@ -1,41 +1,36 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { getStripe, PLANS, PlanType } from '@/lib/stripe'
-import { validateCheckoutRequest } from '@/lib/validations'
-import { checkRateLimit, getClientIp } from '@/lib/rate-limit'
+import { getStripe, PLANS } from '@/lib/stripe'
+import { rateLimit, getClientIp } from '@/lib/rate-limit'
+import { CheckoutSchema } from '@/lib/validation'
 
 export const dynamic = 'force-dynamic'
 
+const RATE_LIMIT = { limit: 10, windowSeconds: 600 }
+
 export async function POST(req: NextRequest) {
+  const ip = getClientIp(req.headers)
+  const rl = rateLimit(`checkout:${ip}`, RATE_LIMIT)
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: 'Too many requests. Please try again later.' },
+      { status: 429, headers: { 'Retry-After': String(Math.ceil((rl.resetAt - Date.now()) / 1000)) } }
+    )
+  }
+
   try {
-    // Rate limit: 10 checkout attempts per hour per IP
-    const ip = getClientIp(req)
-    const rateCheck = checkRateLimit(`checkout:${ip}`, { maxRequests: 10, windowSeconds: 3600 })
-    if (!rateCheck.allowed) {
-      return NextResponse.json({ error: 'Too many checkout attempts. Please wait.' }, { status: 429 })
+    const parseResult = CheckoutSchema.safeParse(await req.json())
+    if (!parseResult.success) {
+      return NextResponse.json({ error: 'Invalid input', details: parseResult.error.flatten().fieldErrors }, { status: 400 })
+    }
+    const { planType, email } = parseResult.data
+    const plan = PLANS[planType]
+
+    if (!plan.priceId) {
+      return NextResponse.json({ error: 'Free plan does not require checkout' }, { status: 400 })
     }
 
     if (!process.env.STRIPE_SECRET_KEY) {
       return NextResponse.json({ error: 'Payment system not configured' }, { status: 503 })
-    }
-
-    // Parse and validate input
-    let rawBody: unknown
-    try {
-      rawBody = await req.json()
-    } catch {
-      return NextResponse.json({ error: 'Invalid JSON in request body' }, { status: 400 })
-    }
-
-    const validation = validateCheckoutRequest(rawBody)
-    if (!validation.valid) {
-      return NextResponse.json({ error: validation.error }, { status: 400 })
-    }
-
-    const { planType, email } = validation.data
-    const plan = PLANS[planType as PlanType]
-
-    if (!plan || !plan.priceId) {
-      return NextResponse.json({ error: 'Invalid plan selected' }, { status: 400 })
     }
 
     const appUrl =

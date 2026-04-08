@@ -146,6 +146,7 @@ export default function StepContact() {
   }
 
   const handleSubmit = async () => {
+    if (isGenerating) return
     const errs = validate()
     if (Object.keys(errs).length) {
       setErrors(errs)

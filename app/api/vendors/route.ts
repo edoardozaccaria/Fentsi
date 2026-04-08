@@ -13,7 +13,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import Anthropic from '@anthropic-ai/sdk'
 import { VendorSuggestion } from '@/types/event'
-import { checkRateLimit, getClientIp } from '@/lib/rate-limit'
+import { rateLimit, getClientIp } from '@/lib/rate-limit'
 
 // ── Tavily web search helper ───────────────────────────────────────────────────
 async function tavilySearch(query: string): Promise<string> {
@@ -55,6 +55,9 @@ async function tavilySearch(query: string): Promise<string> {
 }
 
 export const dynamic = 'force-dynamic'
+
+// Rate limit: 20 vendor searches per IP per 10 minutes
+const RATE_LIMIT = { limit: 20, windowSeconds: 600 }
 
 // Categories where product links (Amazon.it) are particularly relevant
 const PRODUCT_CATEGORIES = new Set([
@@ -303,13 +306,16 @@ Return ONLY the JSON array — no markdown, no explanation.`
 
 // ── Route handler ─────────────────────────────────────────────────────────────
 export async function POST(req: NextRequest) {
-  try {
-    const ip = getClientIp(req)
-    const rateCheck = checkRateLimit(`vendors:${ip}`, { maxRequests: 20, windowSeconds: 60 })
-    if (!rateCheck.allowed) {
-      return NextResponse.json({ error: 'Rate limit exceeded' }, { status: 429 })
-    }
+  const ip = getClientIp(req.headers)
+  const rl = rateLimit(`vendors:${ip}`, RATE_LIMIT)
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: 'Too many requests. Please try again later.' },
+      { status: 429, headers: { 'Retry-After': String(Math.ceil((rl.resetAt - Date.now()) / 1000)) } }
+    )
+  }
 
+  try {
     const apiKey = process.env.ANTHROPIC_API_KEY
     if (!apiKey) {
       return NextResponse.json({ error: 'AI not configured' }, { status: 503 })

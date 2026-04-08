@@ -167,7 +167,7 @@ const fadeUp = {
 const stagger = { hidden: {}, show: { transition: { staggerChildren: 0.09 } } }
 
 // ── Wizard card mockup ────────────────────────────────────────────────────────
-function WizardCard({ t }: { t: typeof T['en'] }) {
+function WizardCard({ t }: { t: (typeof T)[keyof typeof T] }) {
   const [selected, setSelected] = useState(0)
   return (
     <div className="relative w-full max-w-sm mx-auto">
