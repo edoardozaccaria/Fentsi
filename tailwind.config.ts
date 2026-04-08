@@ -12,6 +12,7 @@ const config: Config = {
         background: '#09090F',
         surface: '#111118',
         'surface-2': '#1A1A24',
+        success: '#10b981',
         rose: {
           50: '#fff1f2',
           100: '#ffe4e6',
@@ -33,6 +34,15 @@ const config: Config = {
       fontFamily: {
         sans: ['var(--font-geist-sans)', 'system-ui', 'sans-serif'],
         mono: ['var(--font-geist-mono)', 'monospace'],
+        display: ['var(--font-geist-sans)', 'system-ui', 'sans-serif'],
+      },
+      fontSize: {
+        h2: ['1.875rem', { lineHeight: '2.25rem', fontWeight: '700' }],
+        h3: ['1.25rem', { lineHeight: '1.75rem', fontWeight: '600' }],
+      },
+      boxShadow: {
+        subtle: '0 1px 3px rgba(15,23,42,0.04), 0 1px 2px rgba(15,23,42,0.06)',
+        soft: '0 4px 24px rgba(15,23,42,0.08), 0 1px 4px rgba(15,23,42,0.04)',
       },
       backgroundImage: {
         'gradient-radial': 'radial-gradient(var(--tw-gradient-stops))',
