@@ -16,3 +16,10 @@ export const guestTiers: GuestTier[] = [
 export function getGuestTierById(id: string): GuestTier | undefined {
   return guestTiers.find((tier) => tier.id === id);
 }
+
+export function getGuestTierByCount(count: number): GuestTier {
+  return (
+    guestTiers.find((t) => count >= t.min && (t.max === null || count <= t.max)) ??
+    guestTiers[guestTiers.length - 1]
+  );
+}
