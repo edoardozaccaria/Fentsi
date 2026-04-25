@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import Link from 'next/link'
 import { motion } from 'framer-motion'
 import { ArrowRight, CheckCircle2, Star } from 'lucide-react'
@@ -219,6 +219,8 @@ function WizardCard({ t }: { t: (typeof T)[keyof typeof T] }) {
 export default function LandingPage() {
   const [lang, setLang] = useState<Lang>('en')
   const t = T[lang] as Translations
+  const [mounted, setMounted] = useState(false)
+  useEffect(() => { setMounted(true) }, [])
 
   return (
     <main className="min-h-screen bg-[#09090F] text-white overflow-x-hidden">
@@ -278,7 +280,7 @@ export default function LandingPage() {
         <div className="max-w-7xl mx-auto px-6 py-24 w-full">
           <div className="grid lg:grid-cols-2 gap-16 items-center">
             {/* Left: copy */}
-            <motion.div initial="hidden" animate="show" variants={stagger}>
+            <motion.div initial="hidden" animate={mounted ? "show" : "hidden"} variants={stagger}>
               <motion.div variants={fadeUp}>
                 <span className="inline-flex items-center gap-2 text-xs font-medium text-rose-400 tracking-widest uppercase mb-6">
                   <span className="w-1.5 h-1.5 rounded-full bg-rose-400 animate-pulse" />
@@ -324,7 +326,7 @@ export default function LandingPage() {
             {/* Right: wizard mockup */}
             <motion.div
               initial={{ opacity: 0, x: 20 }}
-              animate={{ opacity: 1, x: 0 }}
+              animate={mounted ? { opacity: 1, x: 0 } : { opacity: 0, x: 20 }}
               transition={{ duration: 0.8, delay: 0.3, ease: [0.16, 1, 0.3, 1] }}
               className="hidden lg:block"
             >
@@ -335,7 +337,7 @@ export default function LandingPage() {
           {/* Stats */}
           <motion.div
             initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
+            animate={mounted ? { opacity: 1, y: 0 } : { opacity: 0, y: 20 }}
             transition={{ delay: 0.7, duration: 0.6 }}
             className="mt-24 pt-12 border-t border-white/5 grid grid-cols-2 md:grid-cols-4 gap-8"
           >
