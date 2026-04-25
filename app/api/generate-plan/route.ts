@@ -82,6 +82,124 @@ async function fetchRealVendors(
   }
 }
 
+// ── Save generated plan to relational tables ──────────────────────────────────
+async function savePlanToSupabase(
+  supabase: ReturnType<typeof createServerSupabase>,
+  eventId: string,
+  userId: string | null,
+  data: import('@/types/event').OnboardingData,
+  plan: import('@/types/event').EventPlan,
+): Promise<string | null> {
+  try {
+    const count = data.guestsCount
+    const guestsTier =
+      count < 30  ? 'intimate' :
+      count < 80  ? 'small' :
+      count < 150 ? 'medium' :
+      count < 300 ? 'large' : 'grand'
+
+    // 1. Insert plan row
+    const { data: planRow, error: planErr } = await supabase
+      .from('plans')
+      .insert({
+        event_id:        eventId,
+        user_id:         userId,
+        event_type:      data.eventType ?? 'other',
+        total_budget_eur: data.budget,
+        guests_count:    data.guestsCount,
+        guests_tier:     guestsTier,
+        status:          'generated',
+      } as never)
+      .select('id')
+      .single()
+
+    if (planErr || !planRow) {
+      console.error('[generate-plan] plans insert error:', planErr?.message)
+      return null
+    }
+    const planId = (planRow as { id: string }).id
+
+    // 2. Insert plan_allocations from budgetBreakdown
+    const breakdown = plan.budgetBreakdown
+    const allocationRows = Object.entries(breakdown)
+      .filter(([, amount]) => amount > 0)
+      .map(([category, amount]) => ({
+        plan_id:    planId,
+        category,
+        percent:    Math.round((amount / data.budget) * 100),
+        amount_eur: amount,
+      }))
+
+    if (allocationRows.length > 0) {
+      const { error: allocErr } = await supabase
+        .from('plan_allocations')
+        .insert(allocationRows as never)
+      if (allocErr) console.error('[generate-plan] plan_allocations error:', allocErr.message)
+    }
+
+    // 3. Insert plan_choices
+    const { error: choicesErr } = await supabase
+      .from('plan_choices')
+      .insert({
+        plan_id:         planId,
+        venue_style:     data.styles[0] ?? null,
+        catering_styles: data.services.filter(s => ['catering', 'wedding_cake'].includes(s)),
+        decor_mood:      data.styles[0] ?? null,
+        extras:          data.priorities,
+      } as never)
+    if (choicesErr) console.error('[generate-plan] plan_choices error:', choicesErr.message)
+
+    // 4. Upsert vendors + insert vendor_matches
+    for (const [index, vendor] of plan.vendors.slice(0, 15).entries()) {
+      const { data: vendorRow, error: vendorErr } = await supabase
+        .from('vendors')
+        .upsert(
+          {
+            name:         vendor.name,
+            category:     vendor.category,
+            description:  vendor.description,
+            city:         data.region ?? null,
+            country:      'IT',
+            address:      vendor.address ?? null,
+            phone:        vendor.phone ?? null,
+            website:      vendor.website ?? null,
+            price_range:  vendor.priceRange?.includes('€') ? vendor.priceRange.trim() : '€€',
+            rating:       vendor.rating ?? null,
+            review_count: vendor.reviewCount ?? null,
+            is_partner:   false,
+            is_active:    true,
+          } as never,
+          { onConflict: 'name,city' as string, ignoreDuplicates: false }
+        )
+        .select('id')
+        .single()
+
+      if (vendorErr || !vendorRow) {
+        console.error('[generate-plan] vendor upsert error:', vendorErr?.message)
+        continue
+      }
+
+      const vendorId = (vendorRow as { id: string }).id
+
+      const { error: matchErr } = await supabase
+        .from('vendor_matches')
+        .insert({
+          plan_id:        planId,
+          vendor_id:      vendorId,
+          rank:           plan.vendors.length - index,
+          reason:         vendor.whyRecommended ?? null,
+          direct_partner: false,
+        } as never)
+      if (matchErr) console.error('[generate-plan] vendor_matches error:', matchErr.message)
+    }
+
+    return planId
+  } catch (err) {
+    console.error('[generate-plan] savePlanToSupabase unexpected error:', err)
+    return null
+  }
+}
+
 // ── Route handler ─────────────────────────────────────────────────────────────
 export async function POST(req: NextRequest) {
   // ── Rate limiting ────────────────────────────────────────────────────────
@@ -139,26 +257,27 @@ export async function POST(req: NextRequest) {
 
     // Step 3: Save to Supabase
     let eventId = plan.id ?? crypto.randomUUID()
+    let planId: string | null = null
+
     if (process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY) {
       try {
         const supabase = createServerSupabase()
 
-        // Try to get current user to link the event
         let userId: string | null = null
         try {
           const user = await getServerUser()
           userId = user?.id ?? null
         } catch {
-          // No auth session — event will be anonymous
+          // No auth session — anonymous event
         }
 
         const { data: event, error } = await supabase
           .from('events')
           .insert({
             user_id: userId,
-            data: data as unknown as Record<string, unknown>,
-            plan: plan as unknown as Record<string, unknown>,
-            status: 'completed' as const,
+            data:    data as unknown as Record<string, unknown>,
+            plan:    plan as unknown as Record<string, unknown>,
+            status:  'completed' as const,
           } as never)
           .select('id')
           .single()
@@ -166,6 +285,12 @@ export async function POST(req: NextRequest) {
         if (!error && event) {
           eventId = (event as { id: string }).id
           console.log(`[generate-plan] Event saved: ${eventId} (user: ${userId ?? 'anonymous'})`)
+
+          // Save relational plan data and get planId
+          planId = await savePlanToSupabase(supabase, eventId, userId, data, plan)
+          if (planId) {
+            console.log(`[generate-plan] Plan saved: ${planId}`)
+          }
         } else if (error) {
           console.error('[generate-plan] Supabase insert error:', error.message)
         }
@@ -177,6 +302,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       plan,
       eventId,
+      planId,
       meta: {
         vendorsFromFoursquare: plan.vendorsFromGooglePlaces ?? false,
         vendorCategoriesSearched: Object.keys(realVendors).length,
