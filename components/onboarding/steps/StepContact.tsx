@@ -1,11 +1,9 @@
 'use client'
 
-import { useState, useRef } from 'react'
+import { useState } from 'react'
 import { motion } from 'framer-motion'
 import { useRouter } from 'next/navigation'
 import { useOnboardingStore } from '@/lib/store'
-import { getMockPlan } from '@/lib/ai'
-import { apiFetch, ApiError } from '@/lib/api-client'
 import { getSupabase } from '@/lib/supabase'
 import toast from 'react-hot-toast'
 import StepButton from '@/components/ui/StepButton'
@@ -14,128 +12,14 @@ import { User, Mail, Phone, Lock, Sparkles, CheckCircle2 } from 'lucide-react'
 // RFC 5322-inspired email regex — rejects "@", "a@", "@b.com"
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/
 
-// ── Map frontend wizard data → backend wizard/submit schema ──────────────────
-
-const STYLE_MAP: Record<string, string> = {
-  romantic: 'romantic',
-  modern: 'modern',
-  rustic: 'rustic',
-  boho: 'bohemian',
-  luxury: 'luxury',
-  minimalist: 'minimalist',
-  vintage: 'vintage',
-  tropical: 'fun',
-}
-
-const PRIORITY_MAP: Record<string, string> = {
-  food_drinks: 'catering',
-  photography: 'photography',
-  venue: 'venue',
-  music_entertainment: 'music',
-  flowers_decor: 'decor',
-  outfit_look: 'experience',
-  honeymoon: 'experience',
-  budget_savings: 'budget_optimization',
-}
-
-const SERVICE_MAP: Record<string, string> = {
-  catering: 'catering',
-  photography: 'photographer',
-  video: 'videographer',
-  dj_music: 'dj',
-  flowers_decor: 'florist',
-  wedding_cake: 'cake',
-  wedding_planner: 'mc',
-  transport: 'transport',
-  entertainment: 'live_music',
-  lighting: 'lighting',
-}
-
-const EVENT_TYPE_MAP: Record<string, string> = {
-  wedding: 'wedding',
-  birthday: 'birthday',
-  anniversary: 'anniversary',
-  corporate: 'corporate',
-  christening: 'other',
-  graduation: 'graduation',
-  other: 'other',
-}
-
-const VENUE_PREF_MAP: Record<string, string> = {
-  chosen: 'both',
-  ideas: 'both',
-  help: 'surprise_me',
-}
-
-function buildWizardPayload(data: ReturnType<typeof useOnboardingStore.getState>['data']) {
-  const mappedPriorities = [
-    ...new Set(
-      data.priorities
-        .map((p) => PRIORITY_MAP[p])
-        .filter(Boolean)
-    ),
-  ].slice(0, 3)
-
-  const mappedServices = data.services
-    .map((s) => SERVICE_MAP[s])
-    .filter(Boolean)
-
-  const extraParts: string[] = []
-  if (data.contactPhone) extraParts.push(`Phone: ${data.contactPhone}`)
-  if (data.locationDetails) extraParts.push(`Venue notes: ${data.locationDetails}`)
-
-  return {
-    event_type: EVENT_TYPE_MAP[data.eventType || 'other'] || 'other',
-    event_date: data.eventDate || new Date(Date.now() + 180 * 86400000).toISOString().slice(0, 10),
-    guest_count: data.guestsCount,
-    budget_total: data.budget,
-    location_city: data.region || 'Not specified',
-    venue_preference: VENUE_PREF_MAP[data.locationType || 'help'] || 'surprise_me',
-    aesthetic_style: data.styles.map((s) => STYLE_MAP[s] || s).slice(0, 3),
-    top_priorities: mappedPriorities.length > 0 ? mappedPriorities : ['catering'],
-    services_wanted: mappedServices.length > 0 ? mappedServices : ['catering'],
-    extra_notes: extraParts.join('. ').slice(0, 300) || undefined,
-  }
-}
-
-// ── Poll for async plan result ───────────────────────────────────────────────
-
-async function pollForPlan(
-  submissionId: string,
-  signal: AbortSignal
-): Promise<{ status: string; plan_id: string | null }> {
-  const MAX_POLLS = 60 // 2 minutes max (2s intervals)
-  for (let i = 0; i < MAX_POLLS; i++) {
-    if (signal.aborted) throw new Error('Polling cancelled')
-
-    const result = await apiFetch<{
-      submission_id: string
-      status: string
-      plan_id: string | null
-    }>(`/wizard/${submissionId}/status`)
-
-    if (result.status === 'completed' && result.plan_id) {
-      return result
-    }
-    if (result.status === 'failed') {
-      throw new Error('Plan generation failed on the server')
-    }
-
-    // Wait 2 seconds before next poll
-    await new Promise((resolve) => setTimeout(resolve, 2000))
-  }
-  throw new Error('Plan generation timed out')
-}
-
 export default function StepContact() {
   const {
     data, updateData, setPlan, setGenerating, isGenerating,
-    setEventId, setSubmissionId, setPlanId,
+    setEventId, setPlanId,
   } = useOnboardingStore()
   const router = useRouter()
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [otpSent, setOtpSent] = useState(false)
-  const abortRef = useRef<AbortController | null>(null)
 
   const validate = () => {
     const errs: Record<string, string> = {}
@@ -155,67 +39,56 @@ export default function StepContact() {
     setErrors({})
     setGenerating(true)
 
-    // ── Step 1: Send Magic Link via Supabase ─────────────────────────────────
+    // ── Send magic link (non-fatal — continue even if it fails) ─────────────
     try {
       const supabase = getSupabase()
       const { error: otpError } = await supabase.auth.signInWithOtp({
         email: data.contactEmail.trim(),
         options: {
-          // Will redirect to /auth/callback after clicking the magic link
           emailRedirectTo: `${window.location.origin}/auth/callback`,
           data: { full_name: data.contactName.trim() },
         },
       })
-      if (otpError) {
-        // Non-fatal: log but continue — plan generation still proceeds
-        console.warn('[StepContact] OTP error:', otpError.message)
-      } else {
+      if (!otpError) {
         setOtpSent(true)
         toast.success('Magic link sent! Check your inbox.')
       }
-    } catch (otpErr) {
-      console.warn('[StepContact] OTP unexpected error:', otpErr)
+    } catch {
+      // Non-fatal: plan generation continues regardless
     }
 
-    // ── Step 2: Generate the event plan ─────────────────────────────────────
-    // Cancel any previous polling
-    abortRef.current?.abort()
-    const controller = new AbortController()
-    abortRef.current = controller
-
+    // ── Generate plan via /api/generate-plan ─────────────────────────────────
     try {
-      // Submit wizard data to the backend
-      const payload = buildWizardPayload(data)
-      const submission = await apiFetch<{
-        submission_id: string
-        status: string
-      }>('/wizard/submit', {
+      const res = await fetch('/api/generate-plan', {
         method: 'POST',
-        body: payload,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data),
       })
 
-      setSubmissionId(submission.submission_id)
-      toast.success('Plan generation started!')
+      const json = await res.json()
 
-      // Poll for completion
-      const result = await pollForPlan(submission.submission_id, controller.signal)
-      setPlanId(result.plan_id)
-
-      // Navigate to dashboard with the plan ID
-      router.push(`/dashboard?planId=${result.plan_id}`)
-    } catch (err) {
-      if (controller.signal.aborted) return
-
-      // If backend is unavailable, fall back to local generation
-      if (err instanceof ApiError) {
-        toast.error(`Server error: ${err.message}`)
+      if (!res.ok) {
+        toast.error(json.error || 'Failed to generate plan. Please try again.')
+        return
       }
 
-      // Fallback to mock plan for development / when backend is down
-      const mockPlan = getMockPlan(data)
-      setPlan(mockPlan)
-      toast.success('Plan created! (demo mode)')
-      router.push('/dashboard')
+      const { plan, planId, eventId } = json
+
+      // Cache in Zustand store
+      if (plan) setPlan(plan)
+      if (eventId) setEventId(eventId)
+      if (planId) {
+        setPlanId(planId)
+        router.push(`/plan/${planId}`)
+      } else if (eventId) {
+        // Fallback: no planId returned (Supabase not configured)
+        router.push('/dashboard')
+      } else {
+        toast.error('Plan created but no ID returned. Please try again.')
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Network error'
+      toast.error(`Error: ${message}`)
     } finally {
       setGenerating(false)
     }
