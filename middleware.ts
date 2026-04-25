@@ -2,9 +2,9 @@ import { createServerClient, type CookieOptions } from '@supabase/ssr'
 import { NextResponse, type NextRequest } from 'next/server'
 
 // Routes that require authentication
-const PROTECTED_ROUTES = ['/account', '/events']
+const PROTECTED_ROUTES = ['/account', '/events', '/pro']
 
-// Routes that should redirect to dashboard if already logged in
+// Routes that should redirect away if already logged in
 const AUTH_ROUTES = ['/login', '/signup']
 
 export async function middleware(request: NextRequest) {
@@ -54,10 +54,11 @@ export async function middleware(request: NextRequest) {
     }
   }
 
-  // Redirect authenticated users away from auth routes
+  // Redirect authenticated users away from auth routes (unless they have a redirect param)
   if (AUTH_ROUTES.some((route) => pathname.startsWith(route))) {
     if (user) {
-      return NextResponse.redirect(new URL('/dashboard', request.url))
+      const redirectTo = request.nextUrl.searchParams.get('redirect') || '/'
+      return NextResponse.redirect(new URL(redirectTo, request.url))
     }
   }
 
