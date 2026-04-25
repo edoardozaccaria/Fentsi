@@ -95,7 +95,7 @@ export default function SignupPage() {
         setNeedsVerification(true)
       } else {
         // Verifica email disabilitata → l'utente è già loggato
-        router.push('/dashboard')
+        router.push('/')
         router.refresh()
       }
     } catch (err) {
