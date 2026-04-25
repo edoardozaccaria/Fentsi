@@ -72,6 +72,7 @@ export const useOnboardingStore = create<OnboardingStore>()(
         data: state.data,
         plan: state.plan,
         eventId: state.eventId,
+        planId: state.planId,
         step: state.step,
       }),
     }
